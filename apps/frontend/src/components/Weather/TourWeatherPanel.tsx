@@ -6,6 +6,7 @@ import WbSunnyRoundedIcon from "@mui/icons-material/WbSunnyRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import { useTranslation } from "react-i18next";
 import { useGetTourWeatherQuery } from "../../features/apiSlice";
+import TourPanel from "../TourPanel";
 import TourWeatherDay from "./TourWeatherDay";
 import TourWeatherInfoDialog from "./TourWeatherInfoDialog";
 import { MUTED } from "./weatherStyles";
@@ -45,34 +46,12 @@ export default memo(function TourWeatherPanel({
     activityDate !== null && !days.some((day) => day.date === activityDate);
 
   return (
-    <Box
-      component="section"
-      aria-labelledby="tour-weather-title"
+    <TourPanel
+      titleId="tour-weather-title"
+      title={t("weather.button")}
+      icon={<WbSunnyRoundedIcon />}
       className="tour-weather-panel"
-      sx={{
-        bgcolor: "rgba(170, 181, 215, 0.25)",
-        borderRadius: "12px",
-        p: { xs: "10px 8px 8px", sm: "14px 14px 12px" },
-      }}
-    >
-      <Box sx={{ display: "flex", alignItems: "center", mx: "2px", mb: 1.25 }}>
-        {/* Styled like the map's Wanderwetter button, so both read as the same feature. */}
-        <WbSunnyRoundedIcon
-          aria-hidden
-          sx={{ fontSize: 20, color: "var(--bzb-akelei)", mr: "7px" }}
-        />
-        <Typography
-          id="tour-weather-title"
-          component="h2"
-          sx={{
-            flex: 1,
-            fontSize: 16,
-            fontWeight: 700,
-            color: "var(--bzb-bahnblau)",
-          }}
-        >
-          {t("weather.button")}
-        </Typography>
+      headerAction={
         <IconButton
           aria-label={t("weather.detail.info_label")}
           aria-haspopup="dialog"
@@ -82,7 +61,8 @@ export default memo(function TourWeatherPanel({
         >
           <InfoOutlinedIcon />
         </IconButton>
-      </Box>
+      }
+    >
       {activityOutsideForecast && (
         <Typography
           sx={{ fontSize: 14, color: MUTED, mx: "2px", mt: -0.5, mb: 1.25 }}
@@ -110,6 +90,6 @@ export default memo(function TourWeatherPanel({
         onClose={() => setInfoOpen(false)}
         maxEle={maxEle}
       />
-    </Box>
+    </TourPanel>
   );
 });

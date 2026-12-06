@@ -400,6 +400,7 @@
     "error_activity_start": "Le point de départ de cette randonnée n'a pas pu être associé à un arrêt.",
     "error_activity_end": "Le point d'arrivée de cette randonnée n'a pas pu être associé à un arrêt.",
     "fahrplan_titel": "S'y rendre & rentrer",
+    "hoehenprofil_titel": "Profil altimétrique",
     "umstieg_label": "correspondance",
     "umstiege_label": "correspondances",
     "abgefahren": "Parti",

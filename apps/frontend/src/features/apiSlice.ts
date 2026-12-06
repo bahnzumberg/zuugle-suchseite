@@ -9,7 +9,7 @@ import { BoundsObject, CityObject, LocationWithRadius } from "./searchSlice";
 import { Tour } from "../models/Tour";
 import { FilterObject, Provider } from "../models/Filter";
 import { Marker } from "../models/mapTypes";
-import { parseGPX } from "../utils/gpx_utils";
+import { parseGPX, type GpxPoint } from "../utils/gpx_utils";
 import { getApiBaseUrl, getApiDomain } from "../utils/apiBase";
 import { apiImageUrl, assetUrl, publicAssetUrl } from "../utils/assetUrl";
 import { fetchAsset } from "../utils/fetchAsset";
@@ -353,7 +353,7 @@ export const api = createApi({
         return { filter: response.filter, providers: response.providers };
       },
     }),
-    getGPX: build.query<[number, number][], string>({
+    getGPX: build.query<GpxPoint[], string>({
       queryFn: async (url) => {
         try {
           const res = await fetchAsset(url);

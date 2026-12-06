@@ -399,6 +399,7 @@
     "error_activity_start": "Il punto di partenza di questo tour non è stato associato a nessuna fermata.",
     "error_activity_end": "Il punto di arrivo di questo tour non è stato associato a nessuna fermata.",
     "fahrplan_titel": "Come arrivare & tornare",
+    "hoehenprofil_titel": "Profilo altimetrico",
     "umstieg_label": "cambio",
     "umstiege_label": "cambi",
     "abgefahren": "Partito",

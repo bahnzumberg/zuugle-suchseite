@@ -6,6 +6,7 @@ import {
   Polyline,
   ZoomControl,
   ImageOverlay,
+  CircleMarker,
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -26,6 +27,7 @@ export interface InteractiveMapProps {
   abreiseGpxPositions?: L.LatLngExpression[];
   scrollWheelZoom?: boolean;
   hoveredStop?: { lat: number; lon: number } | null;
+  hoveredTrackPoint?: { lat: number; lon: number } | null;
   selectedWeatherDate?: string | null;
   onSelectWeatherDate?: (date: string) => void;
 }
@@ -36,6 +38,7 @@ export default function InteractiveMap({
   abreiseGpxPositions = [],
   scrollWheelZoom = false,
   hoveredStop,
+  hoveredTrackPoint,
   selectedWeatherDate: externalWeatherDate,
   onSelectWeatherDate,
 }: InteractiveMapProps) {
@@ -272,6 +275,19 @@ export default function InteractiveMap({
           onSelectDate={handleSelectDate}
         />
         <WeatherLegend metadata={weatherMetadata} isActive={isWeatherActive} />
+        {hoveredTrackPoint && (
+          <CircleMarker
+            center={[hoveredTrackPoint.lat, hoveredTrackPoint.lon]}
+            radius={7}
+            interactive={false}
+            pathOptions={{
+              color: "var(--bzb-bahnblau)",
+              weight: 3,
+              fillColor: "#fff",
+              fillOpacity: 1,
+            }}
+          />
+        )}
         {hoveredStop && (
           <Marker
             position={[hoveredStop.lat, hoveredStop.lon]}

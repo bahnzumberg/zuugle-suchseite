@@ -400,6 +400,7 @@
     "error_activity_start": "Der Startpunkt dieser Tour konnte keiner Haltestelle zugeordnet werden.",
     "error_activity_end": "Der Endpunkt dieser Tour konnte keiner Haltestelle zugeordnet werden.",
     "fahrplan_titel": "Wie komme ich hin und wieder zurück?",
+    "hoehenprofil_titel": "Höhenprofil",
     "umstieg_label": "Umstieg",
     "umstiege_label": "Umstiege",
     "abgefahren": "Bereits abgefahren",
