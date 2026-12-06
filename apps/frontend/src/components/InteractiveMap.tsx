@@ -20,12 +20,13 @@ import {
   FullscreenControl,
 } from "./Map/WeatherControls";
 import { useWeatherOverlayPrefetch } from "../hooks/useWeatherOverlayPrefetch";
+import { useMapGestureHandling } from "../hooks/useMapGestureHandling";
+import { useTranslation } from "react-i18next";
 
 export interface InteractiveMapProps {
   gpxPositions: L.LatLngExpression[];
   anreiseGpxPositions?: L.LatLngExpression[];
   abreiseGpxPositions?: L.LatLngExpression[];
-  scrollWheelZoom?: boolean;
   hoveredStop?: { lat: number; lon: number } | null;
   hoveredTrackPoint?: { lat: number; lon: number } | null;
   selectedWeatherDate?: string | null;
@@ -36,7 +37,6 @@ export default function InteractiveMap({
   gpxPositions,
   anreiseGpxPositions = [],
   abreiseGpxPositions = [],
-  scrollWheelZoom = false,
   hoveredStop,
   hoveredTrackPoint,
   selectedWeatherDate: externalWeatherDate,
@@ -46,6 +46,8 @@ export default function InteractiveMap({
   const [poly, setPoly] = useState<L.Polyline | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const { t } = useTranslation();
+  const gestureHint = useMapGestureHandling(map, containerRef, isFullscreen);
 
   // --- Weather overlay state ---
   const {
@@ -203,7 +205,6 @@ export default function InteractiveMap({
       <MapContainer
         ref={setMap}
         className={`leaflet-container ${isWeatherActive ? "weather-active-map" : ""}`}
-        scrollWheelZoom={scrollWheelZoom}
         maxZoom={15}
         center={[47.800499, 13.04441]}
         zoom={12}
@@ -295,6 +296,13 @@ export default function InteractiveMap({
           />
         )}
       </MapContainer>
+      {gestureHint && (
+        <div className="map-gesture-hint" aria-live="polite">
+          {gestureHint === "touch"
+            ? t("details.map_touch_hint")
+            : t("details.map_scroll_hint")}
+        </div>
+      )}
     </div>
   );
 }

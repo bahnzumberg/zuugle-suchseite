@@ -903,7 +903,6 @@ export default function DetailReworked() {
                     >
                       <InteractiveMap
                         gpxPositions={track || []}
-                        scrollWheelZoom={true}
                         hoveredStop={hoveredStop}
                         hoveredTrackPoint={profileHover}
                         selectedWeatherDate={weatherDate}

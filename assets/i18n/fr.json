@@ -401,6 +401,8 @@
     "error_activity_end": "Le point d'arrivée de cette randonnée n'a pas pu être associé à un arrêt.",
     "fahrplan_titel": "S'y rendre & rentrer",
     "hoehenprofil_titel": "Profil altimétrique",
+    "map_scroll_hint": "Utilisez Ctrl/⌘ + molette pour zoomer sur la carte",
+    "map_touch_hint": "Utilisez deux doigts pour déplacer la carte",
     "umstieg_label": "correspondance",
     "umstiege_label": "correspondances",
     "abgefahren": "Parti",
