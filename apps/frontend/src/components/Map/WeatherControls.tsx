@@ -203,12 +203,16 @@ export const WeatherLegend: React.FC<WeatherLegendProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
-    map.dragging.disable();
-    map.touchZoom.disable();
-    map.doubleClickZoom.disable();
-    map.scrollWheelZoom.disable();
-    map.boxZoom.disable();
-    map.keyboard.disable();
+    // Restore only what was enabled before, so we don't undo gesture handling.
+    const wasEnabled = [
+      map.dragging,
+      map.touchZoom,
+      map.doubleClickZoom,
+      map.scrollWheelZoom,
+      map.boxZoom,
+      map.keyboard,
+    ].filter((handler) => handler.enabled());
+    wasEnabled.forEach((handler) => handler.disable());
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsOpen(false);
@@ -216,12 +220,7 @@ export const WeatherLegend: React.FC<WeatherLegendProps> = ({
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      map.dragging.enable();
-      map.touchZoom.enable();
-      map.doubleClickZoom.enable();
-      map.scrollWheelZoom.enable();
-      map.boxZoom.enable();
-      map.keyboard.enable();
+      wasEnabled.forEach((handler) => handler.enable());
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen, map]);
