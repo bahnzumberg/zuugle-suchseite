@@ -25,7 +25,6 @@ export interface ElevationProfile {
   samples: ProfileSample[];
   distance: number;
   minEle: number;
-  maxEle: number;
   peakIndex: number;
 }
 
@@ -186,10 +185,9 @@ export function buildElevationProfile(
     if (e > samples[peakIndex].ele) peakIndex = i;
     minEle = Math.min(minEle, e);
   }
-  const maxEle = samples[peakIndex].ele;
-  if (maxEle - minEle < MIN_ELE_RANGE_M) return null;
+  if (samples[peakIndex].ele - minEle < MIN_ELE_RANGE_M) return null;
 
-  return { samples, distance, minEle, maxEle, peakIndex };
+  return { samples, distance, minEle, peakIndex };
 }
 
 export function sampleAt(profile: ElevationProfile, d: number): ProfileSample {

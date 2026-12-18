@@ -159,7 +159,7 @@ export function useFreezingLevelLayer(
         let cy = above ? plot.top + MARK_R + 2 : plot.bottom - MARK_R - 3;
         let mark = placeMark(ctx, cy, width);
         if (mark.hitsPeak) {
-          cy = y(profile.maxEle) + 20;
+          cy = y(profile.samples[profile.peakIndex].ele) + 20;
           mark = placeMark(ctx, cy, width);
         }
         return (

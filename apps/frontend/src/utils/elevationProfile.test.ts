@@ -106,7 +106,7 @@ describe("buildElevationProfile", () => {
     expect(p.samples).toHaveLength(41);
     expect(p.samples[0].ele).toBe(1000);
     expect(p.samples[p.samples.length - 1].ele).toBe(1000);
-    expect(p.maxEle).toBeGreaterThan(1450);
+    expect(p.samples[p.peakIndex].ele).toBeGreaterThan(1450);
     expect(p.samples[p.peakIndex].d).toBeCloseTo(1000, 0);
   });
 
