@@ -68,21 +68,13 @@ export function useFreezingLevelLayer(
     if (!level) return null;
 
     /**
-     * Left or right end of the plot for a mark of `width` px at height `cy`:
-     * clear of the peak label first, then the end with the lower terrain.
+     * Left or right end of the plot for a mark of `width` px: whichever end
+     * has the lower terrain.
      */
     const placeMark = (
-      { x, y, plot, profile, compact }: ProfileChartContext,
-      cy: number,
+      { x, plot, profile, compact }: ProfileChartContext,
       width: number,
     ) => {
-      const peak = profile.samples[profile.peakIndex];
-      const peakX = Math.min(
-        Math.max(x(peak.d), plot.left + 30),
-        plot.right - 30,
-      );
-      const peakHalf = 36;
-      const nearPeakLabel = Math.abs(cy - (y(peak.ele) - 13)) < 16;
       // On mobile the elevation labels sit inside the plot on the left.
       const left = plot.left + (compact ? 56 : EDGE_INSET);
       const right = plot.right - EDGE_INSET;
@@ -91,19 +83,14 @@ export function useFreezingLevelLayer(
         { from: right - width, to: right },
         { from: left, to: left + width },
       ].map(({ from, to }) => {
-        const hitsPeak =
-          nearPeakLabel && from < peakX + peakHalf && to > peakX - peakHalf;
         const terrain = Math.max(
           ...profile.samples
             .filter((s) => x(s.d) >= from && x(s.d) <= to)
             .map((s) => s.ele),
         );
-        return { from, to, hitsPeak, terrain };
+        return { from, to, terrain };
       });
-      candidates.sort(
-        (a, b) =>
-          Number(a.hitsPeak) - Number(b.hitsPeak) || a.terrain - b.terrain,
-      );
+      candidates.sort((a, b) => a.terrain - b.terrain);
       return candidates[0];
     };
 
@@ -139,12 +126,12 @@ export function useFreezingLevelLayer(
         );
       },
       front: (ctx) => {
-        const { y, plot, profile } = ctx;
+        const { y, plot } = ctx;
         const placement = freezingPlacement(level.line, y.domain());
 
         if (placement === "in") {
           const cy = y(level.line);
-          const mark = placeMark(ctx, cy, MARK_R * 2);
+          const mark = placeMark(ctx, MARK_R * 2);
           return <SnowflakeMark cx={mark.from + MARK_R} cy={cy} />;
         }
 
@@ -156,12 +143,8 @@ export function useFreezingLevelLayer(
             : "details.freezing_level.below",
         )}`;
         const width = MARK_R * 2 + 6 + text.length * 7.2;
-        let cy = above ? plot.top + MARK_R + 2 : plot.bottom - MARK_R - 3;
-        let mark = placeMark(ctx, cy, width);
-        if (mark.hitsPeak) {
-          cy = y(profile.samples[profile.peakIndex].ele) + 20;
-          mark = placeMark(ctx, cy, width);
-        }
+        const cy = above ? plot.top + MARK_R + 2 : plot.bottom - MARK_R - 3;
+        const mark = placeMark(ctx, width);
         return (
           <g>
             <SnowflakeMark cx={mark.from + MARK_R} cy={cy} />

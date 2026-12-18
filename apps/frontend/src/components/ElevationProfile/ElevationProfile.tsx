@@ -66,8 +66,6 @@ export interface ElevationProfileProps {
   /** Tour totals in metres, as shown in the tour's metadata overview. */
   ascent: number;
   descent: number;
-  /** Peak label value; the label still sits on the drawn line's highest point. */
-  maxEle: number;
   onHover?: (sample: ProfileSample | null) => void;
   layers?: ProfileLayer[];
   /** Right side of the panel header, e.g. a day selector. */
@@ -128,7 +126,6 @@ export default function ElevationProfile({
   profile,
   ascent,
   descent,
-  maxEle,
   onHover,
   layers = [],
   headerAction,
@@ -175,7 +172,6 @@ export default function ElevationProfile({
   const lo = Math.min(profile.minEle, ...extra);
   const hi = Math.max(peak.ele, ...extra);
   const span = Math.max(hi - lo, 100);
-  // Headroom for the peak label.
   const y = scaleLinear()
     .domain([lo - span * 0.1, hi + span * 0.08])
     .range([plot.bottom, plot.top]);
@@ -250,7 +246,6 @@ export default function ElevationProfile({
 
   const startY = y(first.ele);
   const endY = y(last.ele);
-  const peakX = Math.min(Math.max(x(peak.d), plot.left + 30), plot.right - 30);
 
   const tooltipOnLeft = active
     ? x(active.d) > (plot.left + plot.right) / 2
@@ -398,17 +393,6 @@ export default function ElevationProfile({
             {layers.map((l) => (
               <g key={l.id}>{l.front?.(ctx)}</g>
             ))}
-
-            <text
-              x={peakX}
-              y={y(peak.ele) - 9}
-              fontSize={13}
-              fontWeight={700}
-              fill={BAHNBLAU}
-              textAnchor="middle"
-            >
-              {fmtM.format(maxEle)} m
-            </text>
 
             {active && (
               <g pointerEvents="none">

@@ -932,7 +932,6 @@ export default function DetailReworked() {
                       profile={elevationProfile}
                       ascent={tour?.ascent ?? 0}
                       descent={tour?.descent ?? 0}
-                      maxEle={tour?.max_ele ?? 0}
                       onHover={setProfileHover}
                       layers={profileLayers}
                       footer={
