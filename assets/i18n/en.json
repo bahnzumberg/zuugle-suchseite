@@ -417,7 +417,16 @@
     "domain_switch_message": "The selected address is located in {{country}}.",
     "domain_switch_subtext": "Would you like to switch to {{domain}} to view tours and connections for this departure location?",
     "domain_switch_action": "Switch to {{domain}}",
-    "domain_switch_cancel": "Cancel"
+    "domain_switch_cancel": "Cancel",
+    "freezing_level": {
+      "above": "above the summit",
+      "below": "below the tour",
+      "point_above": "above the freezing level",
+      "point_below": "below the freezing level",
+      "legend_line": "Freezing level on {{day}} at {{hour}}:00",
+      "legend_line_today": "Freezing level today at {{hour}}:00",
+      "legend_note": "Purple strip: range from {{from}}:00 to {{to}}:00. Forecast from AROME, ICON-EU and ECMWF."
+    }
   },
   "search": {
     "go": "Go!",
@@ -521,7 +530,7 @@
         },
         "freezing_level": {
           "label": "Freezing level",
-          "help": "Highlighted in orange when it is below the highest point of the tour ({{elevation}} m)."
+          "help": "Highlighted in purple when it is below the highest point of the tour ({{elevation}} m)."
         }
       },
       "compass": {

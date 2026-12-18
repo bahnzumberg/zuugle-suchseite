@@ -416,7 +416,16 @@
     "domain_switch_message": "L'indirizzo selezionato si trova in {{country}}.",
     "domain_switch_subtext": "Vuoi passare a {{domain}} per visualizzare gli itinerari e i collegamenti per questo punto di partenza?",
     "domain_switch_action": "Passa a {{domain}}",
-    "domain_switch_cancel": "Annulla"
+    "domain_switch_cancel": "Annulla",
+    "freezing_level": {
+      "above": "sopra la vetta",
+      "below": "sotto il percorso",
+      "point_above": "sopra lo zero termico",
+      "point_below": "sotto lo zero termico",
+      "legend_line": "Zero termico {{day}} alle {{hour}}",
+      "legend_line_today": "Zero termico oggi alle {{hour}}",
+      "legend_note": "Fascia viola: intervallo dalle {{from}} alle {{to}}. Previsione da AROME, ICON-EU ed ECMWF."
+    }
   },
   "search": {
     "go": "Vai!",
@@ -520,7 +529,7 @@
         },
         "freezing_level": {
           "label": "Zero termico",
-          "help": "Evidenziato in arancione quando è sotto il punto più alto dell’escursione ({{elevation}} m)."
+          "help": "Evidenziato in viola quando è sotto il punto più alto dell’escursione ({{elevation}} m)."
         }
       },
       "compass": {
