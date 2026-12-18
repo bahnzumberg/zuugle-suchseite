@@ -90,6 +90,18 @@ function useElementWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
+/**
+ * Stops a finger drag on the plot from scrolling the page, which would cancel
+ * the pointer mid-scrub. A non-passive listener rather than `touch-action`,
+ * which iOS Safari ignores on SVG elements.
+ */
+function blockTouchScroll(el: SVGRectElement | null) {
+  if (!el) return;
+  const prevent = (e: TouchEvent) => e.preventDefault();
+  el.addEventListener("touchmove", prevent, { passive: false });
+  return () => el.removeEventListener("touchmove", prevent);
+}
+
 /** Map pin files: viewBox 33 × 42.3, tip at y = 41.5. */
 const PIN_ASPECT = 42.3 / 33;
 const PIN_TIP = 41.5 / 42.3;
@@ -435,8 +447,8 @@ export default function ElevationProfile({
               aria-valuemax={Math.round(distance)}
               aria-valuenow={Math.round(active?.d ?? 0)}
               aria-valuetext={valueText(active ?? first)}
+              ref={blockTouchScroll}
               style={{
-                touchAction: "pan-y",
                 outline: "none",
                 cursor: "crosshair",
               }}
