@@ -45,6 +45,8 @@ jobs:
         run: npm run format:check
       - name: Run lint and type check
         run: npm run lint
+      - name: Run unit tests
+        run: npm test
 
   backend-checks:
     needs: changes

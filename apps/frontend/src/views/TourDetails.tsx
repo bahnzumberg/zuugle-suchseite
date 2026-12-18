@@ -25,6 +25,11 @@ import TourWeatherPanel from "../components/Weather/TourWeatherPanel";
 import TourDetailProperties from "../components/TourDetailProperties";
 import ElevationProfile from "../components/ElevationProfile/ElevationProfile";
 import {
+  FreezingLevelLegend,
+  useFreezingLevelLayer,
+} from "../components/ElevationProfile/freezingLevelLayer";
+import { freezingLevelForDay } from "../utils/freezingLevel";
+import {
   buildElevationProfile,
   type ProfileSample,
 } from "../utils/elevationProfile";
@@ -233,6 +238,18 @@ export default function DetailReworked() {
   const [setRightColumn, rightColumnTop] = useStickyTop(72);
   const elevationProfile = useMemo(() => buildElevationProfile(track), [track]);
   const [profileHover, setProfileHover] = useState<ProfileSample | null>(null);
+
+  // The tour day, not `weatherDate`: that falls back to the nearest forecast
+  // day, and the line must not show another day than the one planned.
+  const freezingLevel = useMemo(
+    () => freezingLevelForDay(weatherDays.find((d) => d.date === activityDate)),
+    [weatherDays, activityDate],
+  );
+  const freezingLayer = useFreezingLevelLayer(freezingLevel);
+  const profileLayers = useMemo(
+    () => (freezingLayer ? [freezingLayer] : []),
+    [freezingLayer],
+  );
 
   const [
     triggerLoadTours,
@@ -913,7 +930,15 @@ export default function DetailReworked() {
                   {elevationProfile && (
                     <ElevationProfile
                       profile={elevationProfile}
+                      ascent={tour?.ascent ?? 0}
+                      descent={tour?.descent ?? 0}
                       onHover={setProfileHover}
+                      layers={profileLayers}
+                      footer={
+                        freezingLayer && (
+                          <FreezingLevelLegend date={activityDate} />
+                        )
+                      }
                     />
                   )}
                   {idOne && actionButtonPart}

@@ -417,7 +417,14 @@
     "domain_switch_message": "Die ausgewählte Adresse befindet sich in {{country}}.",
     "domain_switch_subtext": "Möchtest du zu {{domain}} wechseln, um Touren und Verbindungen für diesen Startort anzuzeigen?",
     "domain_switch_action": "Zu {{domain}} wechseln",
-    "domain_switch_cancel": "Abbrechen"
+    "domain_switch_cancel": "Abbrechen",
+    "freezing_level": {
+      "above": "über dem Gipfel",
+      "below": "unter der Tour",
+      "legend_line": "Nullgradgrenze am {{day}} um {{hour}} Uhr",
+      "legend_line_today": "Nullgradgrenze heute um {{hour}} Uhr",
+      "legend_note": "Lila Streifen: Bereich von {{from}} bis {{to}} Uhr. Prognose aus AROME, ICON-EU und ECMWF."
+    }
   },
   "search": {
     "go": "Los!",
@@ -522,7 +529,7 @@
         },
         "freezing_level": {
           "label": "Nullgradgrenze",
-          "help": "Orange hinterlegt, wenn sie unter dem höchsten Punkt der Tour ({{elevation}} m) liegt."
+          "help": "Lila hinterlegt, wenn sie unter dem höchsten Punkt der Tour ({{elevation}} m) liegt."
         }
       },
       "compass": {

@@ -26,12 +26,25 @@ import {
   type TourWeatherHour,
 } from "../../models/tourWeather";
 import { numberLocale } from "../../utils/globals";
-import { MUTED, RULE, TEMP_HIGH_COLOR, TEMP_LOW_COLOR } from "./weatherStyles";
+import {
+  FREEZING_LEVEL_COLOR,
+  freezingLevelTint,
+  MUTED,
+  RULE,
+  TEMP_HIGH_COLOR,
+  TEMP_LOW_COLOR,
+} from "./weatherStyles";
 
 const NIGHT_RGB = "170, 181, 215";
 const NIGHT_ALPHA = 0.16;
 const NIGHT = `rgba(${NIGHT_RGB}, ${NIGHT_ALPHA})`;
 const LABEL_WIDTH = 44;
+
+const ALERT = {
+  bgcolor: "var(--bzb-warnorange-light)",
+  color: "var(--bzb-warnorange-dark)",
+  fontWeight: 700,
+} as const;
 
 /** Thunderstorm risk from which a cell is highlighted. */
 const THUNDERSTORM_ALERT_PCT = 15;
@@ -91,6 +104,8 @@ interface RowDef {
   label: string;
   /** Rule above the row, separating groups of related values. */
   separated?: boolean;
+  /** Look of an alert cell; the orange warning by default. */
+  alertSx?: object;
   cellSx?: object;
   alert?: (hour: TourWeatherHour) => boolean;
   render: (hour: TourWeatherHour) => ReactNode;
@@ -224,6 +239,11 @@ function buildRows(
       unit: "m",
       label: t("weather.detail.rows.freezing_level.label"),
       separated: true,
+      alertSx: {
+        ...ALERT,
+        bgcolor: freezingLevelTint(10),
+        color: FREEZING_LEVEL_COLOR,
+      },
       alert: (hour) =>
         maxEle !== undefined &&
         hour.freezing_level_m !== null &&
@@ -459,13 +479,7 @@ export default function TourWeatherTable({
                           ...CELL,
                           ...ruleSx,
                           ...row.cellSx,
-                          ...(alert
-                            ? {
-                                bgcolor: "var(--bzb-warnorange-light)",
-                                color: "var(--bzb-warnorange-dark)",
-                                fontWeight: 700,
-                              }
-                            : night[col]),
+                          ...(alert ? (row.alertSx ?? ALERT) : night[col]),
                         }}
                       >
                         {row.render(hour)}
