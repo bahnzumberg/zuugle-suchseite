@@ -1,5 +1,4 @@
 import Box from "@mui/material/Box";
-import AcUnitIcon from "@mui/icons-material/AcUnit";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { weatherDayLabelParts } from "../../models/tourWeather";
@@ -164,19 +163,6 @@ export function useFreezingLevelLayer(
           </g>
         );
       },
-      tooltipRows: (sample) => (
-        <Box sx={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <AcUnitIcon
-            aria-hidden
-            sx={{ fontSize: 15, color: FREEZING_LEVEL_COLOR }}
-          />
-          {t(
-            sample.ele > level.line
-              ? "details.freezing_level.point_above"
-              : "details.freezing_level.point_below",
-          )}
-        </Box>
-      ),
     };
   }, [level, t]);
 }

@@ -421,8 +421,6 @@
     "freezing_level": {
       "above": "au-dessus du sommet",
       "below": "sous l’itinéraire",
-      "point_above": "au-dessus de l’isotherme 0 °C",
-      "point_below": "sous l’isotherme 0 °C",
       "legend_line": "Isotherme 0 °C le {{day}} à {{hour}} h",
       "legend_line_today": "Isotherme 0 °C aujourd’hui à {{hour}} h",
       "legend_note": "Bande violette : plage de {{from}} h à {{to}} h. Prévision AROME, ICON-EU et ECMWF."

@@ -421,8 +421,6 @@
     "freezing_level": {
       "above": "über dem Gipfel",
       "below": "unter der Tour",
-      "point_above": "über der Nullgradgrenze",
-      "point_below": "unter der Nullgradgrenze",
       "legend_line": "Nullgradgrenze am {{day}} um {{hour}} Uhr",
       "legend_line_today": "Nullgradgrenze heute um {{hour}} Uhr",
       "legend_note": "Lila Streifen: Bereich von {{from}} bis {{to}} Uhr. Prognose aus AROME, ICON-EU und ECMWF."

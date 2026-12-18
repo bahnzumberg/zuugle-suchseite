@@ -420,8 +420,6 @@
     "freezing_level": {
       "above": "sopra la vetta",
       "below": "sotto il percorso",
-      "point_above": "sopra lo zero termico",
-      "point_below": "sotto lo zero termico",
       "legend_line": "Zero termico {{day}} alle {{hour}}",
       "legend_line_today": "Zero termico oggi alle {{hour}}",
       "legend_note": "Fascia viola: intervallo dalle {{from}} alle {{to}}. Previsione da AROME, ICON-EU ed ECMWF."

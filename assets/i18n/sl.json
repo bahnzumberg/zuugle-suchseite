@@ -423,8 +423,6 @@
     "freezing_level": {
       "above": "nad vrhom",
       "below": "pod turo",
-      "point_above": "nad ničto izotermo",
-      "point_below": "pod ničto izotermo",
       "legend_line": "Ničta izoterma {{day}} ob {{hour}}h",
       "legend_line_today": "Ničta izoterma danes ob {{hour}}h",
       "legend_note": "Vijoličen pas: razpon od {{from}}. do {{to}}. ure. Napoved iz AROME, ICON-EU in ECMWF."

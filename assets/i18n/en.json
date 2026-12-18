@@ -421,8 +421,6 @@
     "freezing_level": {
       "above": "above the summit",
       "below": "below the tour",
-      "point_above": "above the freezing level",
-      "point_below": "below the freezing level",
       "legend_line": "Freezing level on {{day}} at {{hour}}:00",
       "legend_line_today": "Freezing level today at {{hour}}:00",
       "legend_note": "Purple strip: range from {{from}}:00 to {{to}}:00. Forecast from AROME, ICON-EU and ECMWF."
