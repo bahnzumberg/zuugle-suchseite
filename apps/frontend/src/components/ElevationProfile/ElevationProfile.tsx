@@ -63,6 +63,9 @@ export interface ProfileLayer {
 
 export interface ElevationProfileProps {
   profile: Profile;
+  /** Tour totals in metres, as shown in the tour's metadata overview. */
+  ascent: number;
+  descent: number;
   onHover?: (sample: ProfileSample | null) => void;
   layers?: ProfileLayer[];
   /** Right side of the panel header, e.g. a day selector. */
@@ -121,6 +124,8 @@ function StopPin({
 
 export default function ElevationProfile({
   profile,
+  ascent,
+  descent,
   onHover,
   layers = [],
   headerAction,
@@ -268,12 +273,8 @@ export default function ElevationProfile({
           }}
         >
           <span>{km(distance)} km</span>
-          <span aria-label={t("main.aufstieg")}>
-            ↑ {fmtM.format(profile.ascent)} m
-          </span>
-          <span aria-label={t("main.abstieg")}>
-            ↓ {fmtM.format(profile.descent)} m
-          </span>
+          <span aria-label={t("main.aufstieg")}>↑ {fmtM.format(ascent)} m</span>
+          <span aria-label={t("main.abstieg")}>↓ {fmtM.format(descent)} m</span>
         </Typography>
       }
     >

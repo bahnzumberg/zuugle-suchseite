@@ -100,7 +100,7 @@ describe("buildElevationProfile", () => {
     Array.from({ length: 21 }, (_, i) => 1000 + 50 * (10 - Math.abs(i - 10))),
   ); // 2 km, 1000 → 1500 → 1000
 
-  it("builds distance, ascent, descent and peak", () => {
+  it("builds distance and peak", () => {
     const p = buildElevationProfile(ridge)!;
     expect(p.distance).toBeCloseTo(2000, 3);
     expect(p.samples).toHaveLength(41);
@@ -108,8 +108,6 @@ describe("buildElevationProfile", () => {
     expect(p.samples[p.samples.length - 1].ele).toBe(1000);
     expect(p.maxEle).toBeGreaterThan(1450);
     expect(p.samples[p.peakIndex].d).toBeCloseTo(1000, 0);
-    expect(p.ascent).toBeCloseTo(p.maxEle - 1000, 6);
-    expect(p.descent).toBeCloseTo(p.maxEle - 1000, 6);
   });
 
   it("rejects missing, flat or too short tracks", () => {

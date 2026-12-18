@@ -24,8 +24,6 @@ export interface ProfileSample {
 export interface ElevationProfile {
   samples: ProfileSample[];
   distance: number;
-  ascent: number;
-  descent: number;
   minEle: number;
   maxEle: number;
   peakIndex: number;
@@ -181,24 +179,17 @@ export function buildElevationProfile(
   const smoothed = smooth(resampled.map((s) => s.ele));
   const samples = resampled.map((s, i) => ({ ...s, ele: smoothed[i] }));
 
-  let ascent = 0;
-  let descent = 0;
   let peakIndex = 0;
   let minEle = Infinity;
   for (let i = 0; i < samples.length; i++) {
     const e = samples[i].ele;
     if (e > samples[peakIndex].ele) peakIndex = i;
     minEle = Math.min(minEle, e);
-    if (i > 0) {
-      const diff = e - samples[i - 1].ele;
-      if (diff > 0) ascent += diff;
-      else descent -= diff;
-    }
   }
   const maxEle = samples[peakIndex].ele;
   if (maxEle - minEle < MIN_ELE_RANGE_M) return null;
 
-  return { samples, distance, ascent, descent, minEle, maxEle, peakIndex };
+  return { samples, distance, minEle, maxEle, peakIndex };
 }
 
 export function sampleAt(profile: ElevationProfile, d: number): ProfileSample {
