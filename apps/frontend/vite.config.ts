@@ -217,6 +217,9 @@ export default defineConfig({
     __BUILD_HASH__: JSON.stringify(Date.now().toString(36)),
     __ASSET_BASE__: JSON.stringify(ASSET_BASE),
   },
+  test: {
+    include: ["src/**/*.test.{ts,tsx}"],
+  },
   lint: {
     plugins: ["oxc", "typescript", "unicorn", "react"],
     categories: {

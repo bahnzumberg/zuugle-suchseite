@@ -63,6 +63,9 @@ export interface ProfileLayer {
 
 export interface ElevationProfileProps {
   profile: Profile;
+  /** Tour totals in metres, as shown in the tour's metadata overview. */
+  ascent: number;
+  descent: number;
   onHover?: (sample: ProfileSample | null) => void;
   layers?: ProfileLayer[];
   /** Right side of the panel header, e.g. a day selector. */
@@ -85,6 +88,18 @@ function useElementWidth<T extends HTMLElement>() {
     return () => observer.disconnect();
   }, []);
   return [ref, width] as const;
+}
+
+/**
+ * Stops a finger drag on the plot from scrolling the page, which would cancel
+ * the pointer mid-scrub. A non-passive listener rather than `touch-action`,
+ * which iOS Safari ignores on SVG elements.
+ */
+function blockTouchScroll(el: SVGRectElement | null) {
+  if (!el) return;
+  const prevent = (e: TouchEvent) => e.preventDefault();
+  el.addEventListener("touchmove", prevent, { passive: false });
+  return () => el.removeEventListener("touchmove", prevent);
 }
 
 /** Map pin files: viewBox 33 × 42.3, tip at y = 41.5. */
@@ -121,6 +136,8 @@ function StopPin({
 
 export default function ElevationProfile({
   profile,
+  ascent,
+  descent,
   onHover,
   layers = [],
   headerAction,
@@ -165,9 +182,8 @@ export default function ElevationProfile({
 
   const extra = layers.flatMap((l) => l.yExtent ?? []);
   const lo = Math.min(profile.minEle, ...extra);
-  const hi = Math.max(profile.maxEle, ...extra);
+  const hi = Math.max(peak.ele, ...extra);
   const span = Math.max(hi - lo, 100);
-  // Headroom for the peak label.
   const y = scaleLinear()
     .domain([lo - span * 0.1, hi + span * 0.08])
     .range([plot.bottom, plot.top]);
@@ -242,7 +258,6 @@ export default function ElevationProfile({
 
   const startY = y(first.ele);
   const endY = y(last.ele);
-  const peakX = Math.min(Math.max(x(peak.d), plot.left + 30), plot.right - 30);
 
   const tooltipOnLeft = active
     ? x(active.d) > (plot.left + plot.right) / 2
@@ -268,12 +283,8 @@ export default function ElevationProfile({
           }}
         >
           <span>{km(distance)} km</span>
-          <span aria-label={t("main.aufstieg")}>
-            ↑ {fmtM.format(profile.ascent)} m
-          </span>
-          <span aria-label={t("main.abstieg")}>
-            ↓ {fmtM.format(profile.descent)} m
-          </span>
+          <span aria-label={t("main.aufstieg")}>↑ {fmtM.format(ascent)} m</span>
+          <span aria-label={t("main.abstieg")}>↓ {fmtM.format(descent)} m</span>
         </Typography>
       }
     >
@@ -395,17 +406,6 @@ export default function ElevationProfile({
               <g key={l.id}>{l.front?.(ctx)}</g>
             ))}
 
-            <text
-              x={peakX}
-              y={y(peak.ele) - 9}
-              fontSize={13}
-              fontWeight={700}
-              fill={BAHNBLAU}
-              textAnchor="middle"
-            >
-              {fmtM.format(peak.ele)} m
-            </text>
-
             {active && (
               <g pointerEvents="none">
                 <line
@@ -447,8 +447,8 @@ export default function ElevationProfile({
               aria-valuemax={Math.round(distance)}
               aria-valuenow={Math.round(active?.d ?? 0)}
               aria-valuetext={valueText(active ?? first)}
+              ref={blockTouchScroll}
               style={{
-                touchAction: "pan-y",
                 outline: "none",
                 cursor: "crosshair",
               }}

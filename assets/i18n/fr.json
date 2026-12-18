@@ -417,7 +417,14 @@
     "domain_switch_message": "L'adresse sélectionnée se trouve en {{country}}.",
     "domain_switch_subtext": "Souhaitez-vous passer à {{domain}} pour afficher les randonnées et les correspondances pour ce point de départ ?",
     "domain_switch_action": "Passer à {{domain}}",
-    "domain_switch_cancel": "Annuler"
+    "domain_switch_cancel": "Annuler",
+    "freezing_level": {
+      "above": "au-dessus du sommet",
+      "below": "sous l’itinéraire",
+      "legend_line": "Isotherme 0 °C le {{day}} à {{hour}} h",
+      "legend_line_today": "Isotherme 0 °C aujourd’hui à {{hour}} h",
+      "legend_note": "Bande violette : plage de {{from}} h à {{to}} h. Prévision AROME, ICON-EU et ECMWF."
+    }
   },
   "search": {
     "go": "Allez!",
@@ -521,7 +528,7 @@
         },
         "freezing_level": {
           "label": "Isotherme 0 °C",
-          "help": "Surlignée en orange lorsqu’elle est sous le point le plus haut de la randonnée ({{elevation}} m)."
+          "help": "Surlignée en violet lorsqu’elle est sous le point le plus haut de la randonnée ({{elevation}} m)."
         }
       },
       "compass": {
