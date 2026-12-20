@@ -577,12 +577,14 @@ export async function populateCity2TourFlat() {
         // 1. Drop old temp table if exists and create new table with same structure
         logger.info("Creating city2tour_flat_new table");
         await knex.raw(`DROP TABLE IF EXISTS city2tour_flat_new;`);
-        // Only structure, no indices, no contrains to speed up insert
+        // Only structure, no indices, no constraints to speed up insert.
+        // Keep the staging table logged: SET LOGGED after index creation
+        // rewrites the table and rebuilds every index (including HNSW) a second
+        // time, and holds an ACCESS EXCLUSIVE lock for the whole duration.
         await knex.raw(`CREATE TABLE city2tour_flat_new (LIKE city2tour_flat);`);
-        // No logging necessary as long as we are on helper table
-        await knex.raw(`ALTER TABLE city2tour_flat_new SET UNLOGGED;`);
 
         // 2. Populate new table
+        const insertStart = Date.now();
         await knex.raw(
             `INSERT INTO city2tour_flat_new (
             reachable_from_country, city_slug, id, provider, provider_name, hashed_url, url, 
@@ -643,22 +645,71 @@ export async function populateCity2TourFlat() {
         ORDER BY c2t.reachable_from_country, c2t.city_slug, t.id;`,
         );
 
+        logger.info(
+            `Populated city2tour_flat_new in ${((Date.now() - insertStart) / 1000).toFixed(1)}s`,
+        );
+
         // 3. Create Indices
+        // Run CREATE INDEX inside a transaction so SET LOCAL stays on the same
+        // connection and resets automatically on commit/rollback. Keep the
+        // PRIMARY KEY outside the transaction so its brief ACCESS EXCLUSIVE lock
+        // is not held during the long HNSW build (CREATE INDEX only takes SHARE).
+        // ~643k vector(1024) rows with m=24 need ~3.1-3.5 GB in memory for HNSW;
+        // 4GB avoids disk spilling on the 15 GB host, and 4 parallel workers
+        // (5 cores incl. leader) leave 3 of 8 CPUs free for live traffic.
         logger.info("Creating indices on city2tour_flat_new");
+        await knex.transaction(async (trx) => {
+            await trx.raw(`SET LOCAL maintenance_work_mem = '4GB';`);
+            await trx.raw(`SET LOCAL max_parallel_maintenance_workers = 4;`);
+
+            const indexSteps = [
+                [
+                    "HNSW index (ai_search_column)",
+                    `CREATE INDEX ON city2tour_flat_new
+                        USING hnsw (ai_search_column vector_l2_ops)
+                        WITH (m = 24, ef_construction = 128);`,
+                ],
+                [
+                    "GIN index (search_column)",
+                    `CREATE INDEX ON city2tour_flat_new USING GIN (search_column);`,
+                ],
+                [
+                    "GIN trigram index (title)",
+                    `CREATE INDEX city2tour_flat_new_title_trgm_idx ON city2tour_flat_new USING GIN (LOWER(title) gin_trgm_ops);`,
+                ],
+                [
+                    "B-tree index (stop_selector)",
+                    `CREATE INDEX ON city2tour_flat_new (stop_selector);`,
+                ],
+                ["B-tree index (text_lang)", `CREATE INDEX ON city2tour_flat_new (text_lang);`],
+                ["B-tree index (id)", `CREATE INDEX ON city2tour_flat_new (id);`],
+            ];
+
+            for (const [label, sql] of indexSteps) {
+                const stepStart = Date.now();
+                logger.info(`Creating ${label} on city2tour_flat_new`);
+                await trx.raw(sql);
+                const elapsedSec = ((Date.now() - stepStart) / 1000).toFixed(1);
+                logger.info(`Finished ${label} on city2tour_flat_new in ${elapsedSec}s`);
+            }
+        });
+
+        const pkStart = Date.now();
+        logger.info("Creating primary key on city2tour_flat_new");
         await knex.raw(
             `ALTER TABLE city2tour_flat_new ADD CONSTRAINT city2tour_flat_new_pkey PRIMARY KEY (reachable_from_country, city_slug, id);`,
         );
-        await knex.raw(`CREATE INDEX ON city2tour_flat_new 
-            USING hnsw (ai_search_column vector_l2_ops) 
-            WITH (m = 24, ef_construction = 128);`);
-        await knex.raw(`CREATE INDEX ON city2tour_flat_new USING GIN (search_column);`);
-        await knex.raw(`CREATE INDEX ON city2tour_flat_new (stop_selector);`);
-        await knex.raw(`CREATE INDEX ON city2tour_flat_new (text_lang);`);
-        await knex.raw(`CREATE INDEX ON city2tour_flat_new (id);`);
+        logger.info(
+            `Finished primary key on city2tour_flat_new in ${((Date.now() - pkStart) / 1000).toFixed(1)}s`,
+        );
 
         // 4. Optimize new table
+        const analyzeStart = Date.now();
+        logger.info("Analyzing city2tour_flat_new");
         await knex.raw(`ANALYZE city2tour_flat_new;`);
-        await knex.raw(`ALTER TABLE city2tour_flat_new SET LOGGED;`);
+        logger.info(
+            `Finished ANALYZE city2tour_flat_new in ${((Date.now() - analyzeStart) / 1000).toFixed(1)}s`,
+        );
 
         // 5. Atomic swap
         logger.info("Swapping tables atomically");
@@ -669,6 +720,9 @@ export async function populateCity2TourFlat() {
             await trx.raw(`DROP TABLE city2tour_flat;`);
             await trx.raw(`ALTER TABLE city2tour_flat_new RENAME TO city2tour_flat;`);
             await trx.raw(`ALTER INDEX city2tour_flat_new_pkey RENAME TO city2tour_flat_pkey;`);
+            await trx.raw(
+                `ALTER INDEX city2tour_flat_new_title_trgm_idx RENAME TO tour_title_trgm_idx;`,
+            );
 
             // Recreate trigger on the new table
             await trx.raw(`
