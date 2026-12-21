@@ -11,7 +11,7 @@ import SearchOffIcon from "@mui/icons-material/SearchOff";
 import DirectionsTransitIcon from "@mui/icons-material/DirectionsTransit";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useHead } from "@unhead/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -23,6 +23,16 @@ import InteractiveMap from "../components/InteractiveMap";
 import Itinerary from "../components/Itinerary/Itinerary";
 import TourWeatherPanel from "../components/Weather/TourWeatherPanel";
 import TourDetailProperties from "../components/TourDetailProperties";
+import ElevationProfile from "../components/ElevationProfile/ElevationProfile";
+import {
+  FreezingLevelLegend,
+  useFreezingLevelLayer,
+} from "../components/ElevationProfile/freezingLevelLayer";
+import { freezingLevelForDay } from "../utils/freezingLevel";
+import {
+  buildElevationProfile,
+  type ProfileSample,
+} from "../utils/elevationProfile";
 import { get_currLanguage, parseFileName } from "../utils/globals";
 import { absoluteAssetUrl, assetUrl } from "../utils/assetUrl";
 import { fetchAsset } from "../utils/fetchAsset";
@@ -35,6 +45,7 @@ import {
   useLazyGetToursQuery,
 } from "../features/apiSlice";
 import { getStoredTourDate, setStoredTourDate } from "../utils/tourDateStorage";
+import { useStickyTop } from "../hooks/useStickyTop";
 import TourCard from "../components/TourCard";
 import FavoriteButton from "../components/Favorites/FavoriteButton";
 import MobileQuickNav, {
@@ -43,6 +54,7 @@ import MobileQuickNav, {
 import DirectionsTransitRoundedIcon from "@mui/icons-material/DirectionsTransitRounded";
 import MapOutlinedIcon from "@mui/icons-material/MapOutlined";
 import WbSunnyRoundedIcon from "@mui/icons-material/WbSunnyRounded";
+import TerrainRoundedIcon from "@mui/icons-material/TerrainRounded";
 
 /** Sections the mobile quick-nav scrolls to on the tour detail page. */
 const DETAIL_SECTIONS: QuickNavSection[] = [
@@ -63,6 +75,12 @@ const DETAIL_SECTIONS: QuickNavSection[] = [
     selector: ".tour-detail-map-container",
     icon: <MapOutlinedIcon sx={{ fontSize: 26 }} />,
     label: "Karte",
+  },
+  {
+    id: "hoehenprofil",
+    selector: ".tour-elevation-panel",
+    icon: <TerrainRoundedIcon sx={{ fontSize: 26 }} />,
+    label: "Höhenprofil",
   },
 ];
 
@@ -215,6 +233,22 @@ export default function DetailReworked() {
   const { data: track, isLoading: isGpxLoading } = useGetGPXQuery(
     tour?.gpx_file ?? "",
     { skip: !tour?.gpx_file },
+  );
+
+  const [setRightColumn, rightColumnTop] = useStickyTop(72);
+  const elevationProfile = useMemo(() => buildElevationProfile(track), [track]);
+  const [profileHover, setProfileHover] = useState<ProfileSample | null>(null);
+
+  // The tour day, not `weatherDate`: that falls back to the nearest forecast
+  // day, and the line must not show another day than the one planned.
+  const freezingLevel = useMemo(
+    () => freezingLevelForDay(weatherDays.find((d) => d.date === activityDate)),
+    [weatherDays, activityDate],
+  );
+  const freezingLayer = useFreezingLevelLayer(freezingLevel);
+  const profileLayers = useMemo(
+    () => (freezingLayer ? [freezingLayer] : []),
+    [freezingLayer],
   );
 
   const [
@@ -850,8 +884,9 @@ export default function DetailReworked() {
                   )}
                 </Box>
 
-                {/* ─── RIGHT: Map + GPX (on desktop) / 2nd on mobile ─── */}
+                {/* ─── RIGHT: Map + GPX + profile (on desktop) / 2nd on mobile ─── */}
                 <Box
+                  ref={setRightColumn}
                   sx={{
                     flex: { md: "1 1 0%" },
                     width: { xs: "100%", md: "calc(50% - 8px)" },
@@ -862,7 +897,7 @@ export default function DetailReworked() {
                     flexDirection: "column",
                     gap: "12px",
                     position: { md: "sticky" },
-                    top: { md: "72px" },
+                    top: { md: `${rightColumnTop}px` },
                     alignSelf: { md: "flex-start" },
                   }}
                 >
@@ -870,8 +905,9 @@ export default function DetailReworked() {
                     <Box
                       sx={{
                         width: "100%",
-                        aspectRatio: { sm: "1 / 1" },
-                        height: { xs: "66vh" },
+                        // Landscape above the equally wide profile; square on
+                        // phones, where a tall map traps page scrolling.
+                        aspectRatio: { xs: "1 / 1", sm: "4 / 3" },
                         maxHeight: { sm: "50vh" },
                         borderRadius: "12px",
                         overflow: "hidden",
@@ -884,14 +920,27 @@ export default function DetailReworked() {
                     >
                       <InteractiveMap
                         gpxPositions={track || []}
-                        scrollWheelZoom={true}
                         hoveredStop={hoveredStop}
+                        hoveredTrackPoint={profileHover}
                         selectedWeatherDate={weatherDate}
                         onSelectWeatherDate={handleWeatherDateSelect}
                       />
                     </Box>
                   )}
-                  {/* GPX Download + Share below the map */}
+                  {elevationProfile && (
+                    <ElevationProfile
+                      profile={elevationProfile}
+                      ascent={tour?.ascent ?? 0}
+                      descent={tour?.descent ?? 0}
+                      onHover={setProfileHover}
+                      layers={profileLayers}
+                      footer={
+                        freezingLayer && (
+                          <FreezingLevelLegend date={activityDate} />
+                        )
+                      }
+                    />
+                  )}
                   {idOne && actionButtonPart}
                 </Box>
               </Box>

@@ -764,7 +764,7 @@ body ::-webkit-scrollbar-thumb:hover {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin: 1rem 0;
+  margin: 0 0 1rem;
 }
 
 .tour-detail-action-btns-container .tour-detail-action-btns {
@@ -920,6 +920,22 @@ ul.about-bullets {
 .leaflet-top,
 .leaflet-bottom {
   z-index: 800 !important;
+}
+
+.map-gesture-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--bzb-bahnblau) 60%, transparent);
+  pointer-events: none;
 }
 
 .weather-control-wrapper {

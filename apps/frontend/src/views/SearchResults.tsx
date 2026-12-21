@@ -247,10 +247,7 @@ export default function SearchResults() {
             </Box>
           )}
           {!!tours && tours.length > 0 && (
-            <Box
-              className="cards-container"
-              sx={{ marginTop: { xs: "76px", md: 0, lg: "14px" } }}
-            >
+            <Box className="cards-container">
               <TourCardContainer
                 tours={tours}
                 hasMore={hasMore}
