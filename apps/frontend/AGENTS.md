@@ -40,6 +40,7 @@ vp fmt .              # auto-format (fix issues first)
 vp lint --fix         # auto-fix lint issues
 npm run format:check  # verify formatting (CI runs this — must pass clean)
 npm run lint          # Oxlint lint check (CI runs this — must pass clean)
+npm test              # Vitest unit tests (src/**/*.test.ts, CI runs this)
 npm run build         # verify the production build succeeds
 ```
 
@@ -49,6 +50,7 @@ npm run build         # verify the production build succeeds
 | ---------------------- | ------------------ |
 | `npm run format:check` | `vp fmt --check .` |
 | `npm run lint`         | `vp lint`          |
+| `npm test`             | `vp test run`      |
 
 ## Code Quality
 

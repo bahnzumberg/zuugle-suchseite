@@ -62,6 +62,7 @@
     "lint": "tsc --noEmit && vp lint",
     "lint:fix": "vp lint --fix",
     "tsc": "tsc --noEmit",
+    "test": "vp test run",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
