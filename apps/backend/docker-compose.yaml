@@ -12,6 +12,9 @@ services:
     postgres:
         image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg18}
         restart: always
+        # Parallel HNSW index builds allocate maintenance_work_mem (4GB in sync.js)
+        # in POSIX shared memory (/dev/shm), exceeding Docker's 64MB default.
+        shm_size: ${POSTGRES_SHM_SIZE:-5g}
         ports:
             - "127.0.0.1:${DB_PORT:-5433}:5432"
         environment:
