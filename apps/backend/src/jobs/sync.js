@@ -295,6 +295,7 @@ export async function truncateAll() {
         "tour_weather_daily",
         "tour_weather_1h",
         "sync_state",
+        "tour_history_12_months",
     ];
     for (const tbl of tables) {
         try {
