@@ -19,10 +19,33 @@ const activeFileWrites = []; // Array zur Verfolgung laufender Dateischreibvorg�
 const inFlightGpxWrites = new Set(); // Verhindert parallele Doppel-Generierung für dieselbe Datei
 const MAX_CONCURRENT_WRITES = 10; // Maximale Anzahl gleichzeitiger Schreibvorgänge
 
+async function runTimedStep(label, fn) {
+    const start = Date.now();
+    logger.info(`${label}...`);
+    try {
+        const result = await fn();
+        const elapsedSec = ((Date.now() - start) / 1000).toFixed(1);
+        const rowSuffix = typeof result?.rowCount === "number" ? ` (${result.rowCount} rows)` : "";
+        logger.info(`Finished ${label} in ${elapsedSec}s${rowSuffix}`);
+        return result;
+    } catch (err) {
+        const elapsedSec = ((Date.now() - start) / 1000).toFixed(1);
+        logger.error(`Failed ${label} after ${elapsedSec}s:`, err);
+        throw err;
+    }
+}
+
 export async function fixTourCoordinates() {
+    // Ensure city2tour planner statistics are fresh before the coordinate and
+    // stop_selector updates so PostgreSQL does not race autovacuum after a bulk load.
+    await runTimedStep("fixTourCoordinates: Analyzing city2tour (pre-coordinates)", () =>
+        knex.raw(`ANALYZE city2tour;`),
+    );
+
     // Fill the two columns connection_arrival_stop_lat and connection_arrival_stop_lon in city2tour.
     // Prefers transit arrival stop from tracks, falls back to hike start from gpx.
-    await knex.raw(`UPDATE city2tour AS c2t
+    await runTimedStep("fixTourCoordinates: Updating connection arrival stop coordinates", () =>
+        knex.raw(`UPDATE city2tour AS c2t
                     SET connection_arrival_stop_lon=b.stop_lon,
                         connection_arrival_stop_lat=b.stop_lat
                     FROM (
@@ -53,10 +76,18 @@ export async function fixTourCoordinates() {
                         WHERE rank=1
                     ) AS b
                     WHERE b.tour_id=c2t.tour_id
-                      AND b.city_slug=c2t.city_slug`);
+                      AND b.city_slug=c2t.city_slug`),
+    );
+
+    // Refresh statistics after populating coordinates so the stop_selector self-join
+    // does not plan against stale NULL fractions.
+    await runTimedStep("fixTourCoordinates: Analyzing city2tour (pre-stop_selector)", () =>
+        knex.raw(`ANALYZE city2tour;`),
+    );
 
     // Select the primary stop per tour and country
-    await knex.raw(`UPDATE city2tour as ct
+    await runTimedStep("fixTourCoordinates: Updating stop_selector", () =>
+        knex.raw(`UPDATE city2tour as ct
                     SET stop_selector='y'
                     FROM (
                         SELECT
@@ -88,140 +119,141 @@ export async function fixTourCoordinates() {
                         WHERE d.city_order=1
                     ) AS e
                     WHERE ct.tour_id=e.tour_id
-                    AND ct.city_slug=e.city_slug;`);
+                    AND ct.city_slug=e.city_slug;`),
+    );
 }
 
 export async function fixTours() {
+    const fixStart = Date.now();
+
     // This function is not necessary to be executed using the Docker image.
     //
     // For the case, that the load of table fahrplan did not work fully and not for every tour
     // datasets are in table fahrplan available, we delete as a short term solution all
     // tours, which have no datasets in table fahrplan.
-    await knex.raw(
-        `DELETE FROM tour WHERE hashed_url NOT IN (SELECT hashed_url FROM fahrplan GROUP BY hashed_url);`,
+    await runTimedStep("fixTours: Deleting tours without fahrplan entries", () =>
+        knex.raw(
+            `DELETE FROM tour WHERE hashed_url NOT IN (SELECT hashed_url FROM fahrplan GROUP BY hashed_url);`,
+        ),
     );
 
-    await knex.raw(
-        `UPDATE tour SET search_column = to_tsvector( 'german', full_text ) WHERE text_lang='de';`,
-    );
-    await knex.raw(
-        `UPDATE tour SET search_column = to_tsvector( 'english', full_text ) WHERE text_lang ='en';`,
-    );
-    await knex.raw(
-        `UPDATE tour SET search_column = to_tsvector( 'italian', full_text ) WHERE text_lang ='it';`,
-    );
-    await knex.raw(
-        `UPDATE tour SET search_column = to_tsvector( 'simple', full_text ) WHERE text_lang ='sl';`,
-    );
-    await knex.raw(
-        `UPDATE tour SET search_column = to_tsvector( 'french', full_text ) WHERE text_lang ='fr';`,
+    const searchLangs = [
+        ["de", "german"],
+        ["en", "english"],
+        ["it", "italian"],
+        ["sl", "simple"],
+        ["fr", "french"],
+    ];
+    for (const [langCode, tsConfig] of searchLangs) {
+        await runTimedStep(
+            `fixTours: Updating tour.search_column for text_lang='${langCode}'`,
+            () =>
+                knex.raw(
+                    `UPDATE tour SET search_column = to_tsvector( '${tsConfig}', full_text ) WHERE text_lang='${langCode}';`,
+                ),
+        );
+    }
+
+    await runTimedStep("fixTours: Analyzing tour", () => knex.raw(`ANALYZE tour;`));
+
+    await runTimedStep("fixTours: Deleting cities without fahrplan entries", () =>
+        knex.raw(
+            `DELETE FROM city WHERE city_slug NOT IN (SELECT DISTINCT city_slug FROM fahrplan);`,
+        ),
     );
 
-    await knex.raw(`ANALYZE tour;`);
-
-    await knex.raw(
-        `DELETE FROM city WHERE city_slug NOT IN (SELECT DISTINCT city_slug FROM fahrplan);`,
-    );
+    await runTimedStep("fixTours: Analyzing city", () => knex.raw(`ANALYZE city;`));
 
     // This step creates a table, which establishes the connection between cities and tours.
     // 1. You can filter on all tours reachable from this city (by filtering on city_slug).
     // 2. You can filter on all tours reachable from all cities in this country (by filtering on reachable_from_country).
-    await knex.raw(`TRUNCATE city2tour;`);
+    // Aggregate fahrplan metrics in a single pass during INSERT to avoid four subsequent
+    // full-table UPDATE joins against city2tour (which previously raced autoanalyze after
+    // TRUNCATE and could trigger a multi-hour Nested Loop plan).
+    await runTimedStep("fixTours: Truncating city2tour", () => knex.raw(`TRUNCATE city2tour;`));
 
-    await knex.raw(`INSERT INTO city2tour 
-                    (tour_id, provider, hashed_url, city_slug, reachable_from_country)
-                    SELECT DISTINCT
-                    tour.id AS tour_id,
-                    tour.provider,
-                    tour.hashed_url,
-                    city.city_slug,
-                    UPPER(city.city_country) AS reachable_from_country
-                    FROM city
-                    INNER JOIN fahrplan
-                    ON fahrplan.city_slug=city.city_slug
-                    INNER JOIN tour
-                    ON tour.hashed_url=fahrplan.hashed_url
-                    WHERE fahrplan.city_any_connection='yes'`);
-
-    // Store for each tour and city the minimal connection duration to get to the hike start
-    await knex.raw(`UPDATE city2tour AS c SET min_connection_duration = i.min_connection_dur
-                    FROM (
-                    SELECT 
-                    f.hashed_url,
-                    f.city_slug,
-                    COALESCE(EXTRACT(EPOCH FROM MIN(f.best_connection_duration))/60,0) AS min_connection_dur
+    await runTimedStep("fixTours: Populating city2tour (single-pass aggregation)", () =>
+        knex.raw(`WITH fahrplan_stats AS (
+                    SELECT
+                        f.hashed_url,
+                        f.city_slug,
+                        BOOL_OR(f.city_any_connection = 'yes') AS has_any_connection,
+                        COALESCE(
+                            EXTRACT(
+                                EPOCH FROM MIN(f.best_connection_duration)
+                                    FILTER (WHERE f.city_any_connection = 'yes')
+                            ) / 60,
+                            0
+                        ) AS min_connection_duration,
+                        EXTRACT(
+                            EPOCH FROM MAX(f.best_connection_duration)
+                                FILTER (WHERE f.city_any_connection = 'yes')
+                        ) / 60 AS max_connection_duration,
+                        MIN(f.connection_no_of_transfers) AS min_connection_no_of_transfers,
+                        AVG(
+                            COALESCE(EXTRACT(EPOCH FROM f.totour_track_duration::INTERVAL) / 3600, 0) +
+                            COALESCE(EXTRACT(EPOCH FROM f.fromtour_track_duration::INTERVAL) / 3600, 0)
+                        ) AS avg_track_duration_hours
                     FROM fahrplan AS f
-                    WHERE f.city_any_connection='yes'
                     GROUP BY f.hashed_url, f.city_slug
-                    ) AS i
-                    WHERE i.hashed_url=c.hashed_url
-                    AND i.city_slug=c.city_slug`);
+                )
+                INSERT INTO city2tour (
+                    tour_id,
+                    provider,
+                    hashed_url,
+                    city_slug,
+                    reachable_from_country,
+                    min_connection_duration,
+                    max_connection_duration,
+                    min_connection_no_of_transfers,
+                    avg_total_tour_duration
+                )
+                SELECT
+                    t.id AS tour_id,
+                    t.provider,
+                    t.hashed_url,
+                    c.city_slug,
+                    UPPER(c.city_country) AS reachable_from_country,
+                    fs.min_connection_duration,
+                    fs.max_connection_duration,
+                    fs.min_connection_no_of_transfers,
+                    ROUND((fs.avg_track_duration_hours + COALESCE(t.duration, 0)) * 100) / 100 AS avg_total_tour_duration
+                FROM fahrplan_stats AS fs
+                INNER JOIN city AS c
+                    ON c.city_slug = fs.city_slug
+                INNER JOIN tour AS t
+                    ON t.hashed_url = fs.hashed_url
+                WHERE fs.has_any_connection;`),
+    );
 
-    // Store for each tour and city the maximum connection duration to get to the hike start
-    await knex.raw(`UPDATE city2tour AS c SET max_connection_duration = i.max_connection_dur
-                    FROM (
-                    SELECT 
-                    f.hashed_url,
-                    f.city_slug,
-                    EXTRACT(EPOCH FROM MAX(f.best_connection_duration))/60 AS max_connection_dur
-                    FROM fahrplan AS f
-                    WHERE f.city_any_connection='yes'
-                    GROUP BY f.hashed_url, f.city_slug
-                    ) AS i
-                    WHERE i.hashed_url=c.hashed_url
-                    AND i.city_slug=c.city_slug`);
-
-    // Store for every tour and city the minimal number of transfers (changing between trains/busses)
-    await knex.raw(`UPDATE city2tour AS c SET min_connection_no_of_transfers = i.min_connection_no_of_transfers
-                    FROM (
-                    SELECT 
-                    hashed_url, 
-                    city_slug, 
-                    MIN(connection_no_of_transfers) AS min_connection_no_of_transfers 
-                    FROM fahrplan 
-                    GROUP BY hashed_url, city_slug
-                    ) AS i
-                    WHERE i.hashed_url=c.hashed_url
-                    AND i.city_slug=c.city_slug`);
-
-    // Store for every tour and city the total walking duration: bus stop to start of hike, hike, back to bus stop
-    await knex.raw(`UPDATE city2tour AS c SET avg_total_tour_duration = i.avg_total_tour_duration
-                    FROM (
-                    SELECT 
-                    f.hashed_url,
-                    f.city_slug,
-                    ROUND(
-                    AVG(
-                    COALESCE(EXTRACT(EPOCH FROM f.totour_track_duration::INTERVAL)/3600,0) +
-                    COALESCE(EXTRACT(EPOCH FROM f.fromtour_track_duration::INTERVAL)/3600,0) +
-                    COALESCE(t.duration,0)
-                    )*100)/100 AS avg_total_tour_duration
-                    FROM fahrplan AS f
-                    INNER JOIN tour AS t
-                    ON f.hashed_url=t.hashed_url
-                    GROUP BY f.hashed_url, f.city_slug
-                    ) AS i
-                    WHERE i.hashed_url=c.hashed_url
-                    AND i.city_slug=c.city_slug`);
-
-    // Fill connection coordinates and compute stop selector
+    // Fill connection coordinates and compute stop selector (analyzes city2tour internally)
     await fixTourCoordinates();
 
-    await knex.raw(`ANALYZE city2tour;`);
+    await runTimedStep("fixTours: Analyzing city2tour (post-fixTourCoordinates)", () =>
+        knex.raw(`ANALYZE city2tour;`),
+    );
 
     // Archive all the entries from logsearchphrase, which are older than 180 days.
-    await knex.raw(`INSERT INTO logsearchphrase_archive (id, phrase, num_results, city_slug, search_time, menu_lang, country_code)
+    await runTimedStep("fixTours: Archiving logsearchphrase entries older than 180 days", () =>
+        knex.raw(`INSERT INTO logsearchphrase_archive (id, phrase, num_results, city_slug, search_time, menu_lang, country_code)
                     SELECT id, phrase, num_results, city_slug, search_time, menu_lang, country_code
                     FROM logsearchphrase
-                    WHERE search_time < NOW() - INTERVAL '180 days';`);
+                    WHERE search_time < NOW() - INTERVAL '180 days';`),
+    );
     // Delete all the entries from logsearchphrase, which are older than 180 days.
-    await knex.raw(`DELETE FROM logsearchphrase WHERE search_time < NOW() - INTERVAL '180 days';`);
+    await runTimedStep("fixTours: Deleting logsearchphrase entries older than 180 days", () =>
+        knex.raw(`DELETE FROM logsearchphrase WHERE search_time < NOW() - INTERVAL '180 days';`),
+    );
 
     // Check all entries of column image_url in table tour
     // First, we remove all images producing 404, which are already stored there - mainly provider bahnzumberg
+    const imageCheckStart = Date.now();
     const tour_image_url = await knex("tour").select(["id", "image_url"]).whereNotNull("image_url");
 
     if (tour_image_url) {
+        logger.info(`fixTours: Checking ${tour_image_url.length} tour image_url entries...`);
+        let clearedCount = 0;
+        let checkedExternalCount = 0;
         try {
             const updatePromises = tour_image_url.map(async (entry) => {
                 try {
@@ -230,8 +262,10 @@ export async function fixTours() {
                         encodeURI(entry.image_url).replace(/%5B/g, "[").replace(/%5D/g, "]")
                     ) {
                         await knex.raw(`UPDATE tour SET image_url = NULL WHERE id=${entry.id}`);
+                        clearedCount++;
                         // logger.info("Id "+entry.id+" wurde auf NULL gesetzt")
                     } else if (!isOwnAssetPath(entry.image_url)) {
+                        checkedExternalCount++;
                         // Null out image_url if the image is unreachable or
                         // returns a non-200 (10s timeout, matching the old default).
                         try {
@@ -242,9 +276,11 @@ export async function fixTours() {
                                 await knex.raw(
                                     `UPDATE tour SET image_url = NULL WHERE id=${entry.id}`,
                                 );
+                                clearedCount++;
                             }
                         } catch {
                             await knex.raw(`UPDATE tour SET image_url = NULL WHERE id=${entry.id}`);
+                            clearedCount++;
                         }
                     }
                 } catch (err) {
@@ -255,7 +291,13 @@ export async function fixTours() {
         } catch (err) {
             logger.info("error: ", err);
         }
+        const elapsedSec = ((Date.now() - imageCheckStart) / 1000).toFixed(1);
+        logger.info(
+            `Finished fixTours: Checking tour image_url entries in ${elapsedSec}s (total=${tour_image_url.length}, external=${checkedExternalCount}, cleared=${clearedCount})`,
+        );
     }
+
+    logger.info(`fixTours completed in ${((Date.now() - fixStart) / 1000).toFixed(1)}s`);
 }
 
 const prepareDirectories = () => {
