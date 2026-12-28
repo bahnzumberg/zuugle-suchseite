@@ -1,0 +1,29 @@
+{
+    "referenceDate": "2026-12-28",
+    "cities": [
+        "wien",
+        "innsbruck",
+        "muenchen"
+    ],
+    "tours": 121,
+    "rowCounts": {
+        "provider": 2,
+        "city": 88,
+        "city_static": 88,
+        "kpi": 100,
+        "sync_state": 1,
+        "tour": 121,
+        "tour_inactive": 20,
+        "city2tour": 3613,
+        "canonical_alternate": 3613,
+        "fahrplan": 22889,
+        "tracks": 242,
+        "gpx": 97210,
+        "poi2tour": 343,
+        "pois": 337,
+        "tour_history_12_months": 39267,
+        "tour_weather_daily": 476,
+        "tour_weather_1h": 11424,
+        "overlay_weather_daily": 15724
+    }
+}

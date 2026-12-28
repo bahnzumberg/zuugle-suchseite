@@ -128,9 +128,37 @@ Run the checks before pushing (these mirror the CI pipeline in `.github/workflow
 npm run format:check  # verify formatting with Prettier (fix with: npm run format)
 npm run lint          # run ESLint (fix with: npm run lint:fix)
 npm run tsc           # type-check with TypeScript
-npm test              # run Jest test suite
+npm run test:unit     # Jest tests that need no server or database
 node scripts/check-cron-scripts.mjs  # guard cron-invoked npm scripts
 ```
+
+### API tests against a seeded database
+
+`test/api.test.js` runs on every backend PR (`backend-api-tests` in `code-checks.yml`)
+against a local API whose database is seeded from a committed fixture
+(`test/fixtures/db/seed.sql.gz`, ~120 tours around wien, innsbruck and muenchen).
+After deploy, the same suite runs against the live environment.
+
+To run it locally, use a separate database so your dev data stays untouched:
+
+```bash
+createdb -h localhost -p 5433 -U postgres zuugle_suchseite_test   # once
+
+export DB_NAME=zuugle_suchseite_test CACHE_ENABLED=false
+npm run test:seed-db   # migrate, load the fixture, shift dates to today, post-process (~15s)
+npm start              # in a second terminal, with the same two env vars
+npm run test:api
+```
+
+In the dev container, or anywhere `/dev/shm` is small, also set
+`SYNC_INDEX_MAINTENANCE_WORK_MEM=32MB SYNC_INDEX_PARALLEL_WORKERS=0` for the seed.
+Restart the API between runs: without Valkey, the `/api/lists` rate limiter counts
+in-process and would otherwise answer 429.
+
+**Regenerate the fixture** when a migration changes one of the exported tables, or
+when a test needs data the fixture lacks (add the tour id to `REQUIRED_TOUR_IDS` in
+`scripts/build-test-fixture.mjs`): run `npm run import-data` into your dev DB, then
+`npm run test:build-fixture`, and commit `test/fixtures/db/`.
 
 ## Branches & deployment
 

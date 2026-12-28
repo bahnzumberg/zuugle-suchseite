@@ -1,0 +1,158 @@
+#!/usr/bin/env node
+// Builds the PR-time API test fixture (test/fixtures/db/seed.sql.gz) from a local
+// database that holds a full UAT import (`npm run import-data`).
+//
+// Read-only against the source DB: every table is exported with
+// `COPY (SELECT …) TO STDOUT` through psql, so no scratch database is needed.
+// Only source tables are exported — derived tables (city2tour_flat,
+// search_suggestions, kpi totals) are rebuilt by scripts/seed-test-db.ts with the
+// same sync.js steps the nightly import uses. User data (user_list*,
+// logsearchphrase*) is never exported.
+//
+// Usage (from apps/backend):  npm run test:build-fixture
+// Re-run after schema migrations that change exported tables, then commit both
+// seed.sql.gz and seed.meta.json.
+import { spawn } from "node:child_process";
+import { createGzip } from "node:zlib";
+import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const knexConfig = require("../src/knexfile.js");
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OUT_DIR = path.resolve(HERE, "../test/fixtures/db");
+
+// Cities the API tests query (wien, innsbruck) plus one DE city for zuugle.de.
+const CITIES = ["wien", "innsbruck", "muenchen"];
+const TOURS_PER_CITY = 60;
+// Tours the tests depend on; included when present in the source DB.
+// 33456: GET /api/tours/:id/:city. 86056: the "Brandjochkreuz" peak search from innsbruck.
+const REQUIRED_TOUR_IDS = [33456, 86056];
+const INACTIVE_TOURS = 20;
+
+const conn = knexConfig[process.env.NODE_ENV || "development"].connection;
+const psqlEnv = {
+    ...process.env,
+    PGHOST: conn.host,
+    PGPORT: String(conn.port),
+    PGUSER: conn.user,
+    PGPASSWORD: conn.password || "",
+    PGDATABASE: conn.database,
+};
+
+function psql(args) {
+    return new Promise((resolve, reject) => {
+        const proc = spawn("psql", ["-X", "-v", "ON_ERROR_STOP=1", ...args], { env: psqlEnv });
+        let out = "";
+        let err = "";
+        proc.stdout.on("data", (d) => (out += d));
+        proc.stderr.on("data", (d) => (err += d));
+        proc.on("error", reject);
+        proc.on("close", (code) =>
+            code === 0 ? resolve(out) : reject(new Error(`psql exited ${code}: ${err}`)),
+        );
+    });
+}
+
+const query = async (sql) =>
+    (await psql(["-At", "-c", sql])).split("\n").filter((line) => line !== "");
+
+async function main() {
+    const [tourCount] = await query("SELECT count(*) FROM tour");
+    if (Number(tourCount) === 0) {
+        throw new Error("Source DB has no tours. Run `npm run import-data` first.");
+    }
+
+    // md5 order = a stable pseudo-random sample, independent of id ranges.
+    const cityList = CITIES.map((c) => `'${c}'`).join(",");
+    const ids = await query(`
+        SELECT id FROM (
+            SELECT c.tour_id AS id,
+                   row_number() OVER (PARTITION BY c.city_slug ORDER BY md5(c.tour_id::text)) AS rn
+            FROM city2tour c JOIN tour t ON t.id = c.tour_id
+            WHERE c.city_slug IN (${cityList})
+        ) r WHERE rn <= ${TOURS_PER_CITY}
+        UNION
+        SELECT id FROM tour WHERE id IN (${REQUIRED_TOUR_IDS.join(",")})
+        ORDER BY id`);
+    const idList = ids.join(",");
+    const hashes = `(SELECT hashed_url FROM tour WHERE id IN (${idList}))`;
+    const fahrplanSel = `hashed_url IN ${hashes}`;
+
+    // [table, WHERE clause or null for all rows]
+    const tables = [
+        ["provider", null],
+        ["city", null],
+        ["city_static", null],
+        ["kpi", null],
+        ["sync_state", null],
+        ["tour", `id IN (${idList})`],
+        [
+            "tour_inactive",
+            `id IN (SELECT id FROM tour_inactive ORDER BY md5(id::text) LIMIT ${INACTIVE_TOURS})`,
+        ],
+        ["city2tour", `tour_id IN (${idList})`],
+        ["canonical_alternate", `id IN (${idList})`],
+        ["fahrplan", fahrplanSel],
+        [
+            "tracks",
+            `track_key IN (SELECT totour_track_key FROM fahrplan WHERE ${fahrplanSel}
+                           UNION SELECT fromtour_track_key FROM fahrplan WHERE ${fahrplanSel})`,
+        ],
+        ["gpx", `hashed_url IN ${hashes}`],
+        ["poi2tour", `tour_id IN (${idList})`],
+        ["pois", `id IN (SELECT poi_id FROM poi2tour WHERE tour_id IN (${idList}))`],
+        ["tour_history_12_months", `tour_id IN (${idList})`],
+        ["tour_weather_daily", `hashed_url IN ${hashes}`],
+        ["tour_weather_1h", `hashed_url IN ${hashes}`],
+        ["overlay_weather_daily", null],
+    ];
+
+    mkdirSync(OUT_DIR, { recursive: true });
+    const gzip = createGzip({ level: 9 });
+    const done = new Promise((resolve, reject) => {
+        const file = createWriteStream(path.join(OUT_DIR, "seed.sql.gz"));
+        gzip.pipe(file);
+        file.on("finish", resolve);
+        file.on("error", reject);
+    });
+
+    gzip.write("-- Generated by scripts/build-test-fixture.mjs. Do not edit by hand.\n");
+    const rowCounts = {};
+    for (const [table, where] of tables) {
+        const cols = (
+            await query(
+                `SELECT quote_ident(column_name) FROM information_schema.columns
+                 WHERE table_schema = current_schema() AND table_name = '${table}'
+                 ORDER BY ordinal_position`,
+            )
+        ).join(", ");
+        // Stable row order keeps regenerated fixtures diff-friendly.
+        const select = `SELECT ${cols} FROM ${table}${where ? ` WHERE ${where}` : ""} ORDER BY 1`;
+        const data = await psql(["-c", `\\copy (${select}) TO STDOUT`]);
+        rowCounts[table] = data === "" ? 0 : data.split("\n").length - 1;
+        gzip.write(`\nCOPY ${table} (${cols}) FROM stdin;\n${data}\\.\n`);
+        console.log(`${table}: ${rowCounts[table]} rows`);
+    }
+    gzip.end();
+    await done;
+
+    // Dates in the fixture are relative to this day; the seed shifts them to today.
+    const [referenceDate] = await query("SELECT current_date::text");
+    writeFileSync(
+        path.join(OUT_DIR, "seed.meta.json"),
+        JSON.stringify({ referenceDate, cities: CITIES, tours: ids.length, rowCounts }, null, 4) +
+            "\n",
+    );
+    console.log(
+        `Wrote ${OUT_DIR}/seed.sql.gz (${ids.length} tours, reference date ${referenceDate})`,
+    );
+}
+
+main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
