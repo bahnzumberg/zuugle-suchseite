@@ -702,8 +702,15 @@ export async function populateCity2TourFlat() {
         // (5 cores incl. leader) leave 3 of 8 CPUs free for live traffic.
         logger.info("Creating indices on city2tour_flat_new");
         await knex.transaction(async (trx) => {
-            await trx.raw(`SET LOCAL maintenance_work_mem = '4GB';`);
-            await trx.raw(`SET LOCAL max_parallel_maintenance_workers = 4;`);
+            // Both are overridable for hosts whose /dev/shm is too small for a 4GB
+            // parallel build (dev containers, CI service containers: 64MB default).
+            // set_config(..., true) is the bindable form of SET LOCAL.
+            await trx.raw(`SELECT set_config('maintenance_work_mem', ?, true);`, [
+                process.env.SYNC_INDEX_MAINTENANCE_WORK_MEM || "4GB",
+            ]);
+            await trx.raw(`SELECT set_config('max_parallel_maintenance_workers', ?, true);`, [
+                process.env.SYNC_INDEX_PARALLEL_WORKERS || "4",
+            ]);
 
             const indexSteps = [
                 [
