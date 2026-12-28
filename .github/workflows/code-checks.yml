@@ -72,3 +72,73 @@ jobs:
         run: npm run tsc
       - name: Guard cron-invoked npm script names
         run: node scripts/check-cron-scripts.mjs
+      - name: Run unit tests
+        run: npm run test:unit
+
+  # Runs test/api.test.js against a local API backed by a Postgres seeded from
+  # test/fixtures/db (see scripts/seed-test-db.ts) — the same suite the deploy
+  # workflow runs post-deploy, but before merge.
+  backend-api-tests:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    name: Backend — API tests (seeded DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: zuugle_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      # Seed guard (environmentGuard.ts) only allows compose-style, non-PROD hosts.
+      COMPOSE_PROJECT_NAME: zuugle-ci
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: zuugle_ci
+      CACHE_ENABLED: "false"
+      # Service containers get a 64MB /dev/shm; keep the HNSW build inside it.
+      SYNC_INDEX_MAINTENANCE_WORK_MEM: 32MB
+      SYNC_INDEX_PARALLEL_WORKERS: "0"
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+      API_BASE_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.18.0"
+          cache: "npm"
+          cache-dependency-path: apps/backend/package-lock.json
+      - run: npm ci
+      - name: Seed test database
+        run: npm run test:seed-db
+      - name: Start API
+        run: |
+          nohup npx tsx src/index.js > api-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf "http://localhost:8080/api/cities?domain=www.zuugle.at" > /dev/null && exit 0
+            sleep 1
+          done
+          echo "API did not become ready" && cat api-server.log && exit 1
+      - name: Run API tests
+        run: npm run test:api
+      - name: Upload API server log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-server-log
+          path: apps/backend/api-server.log
