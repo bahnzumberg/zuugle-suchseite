@@ -18,6 +18,7 @@ import {
     writeKPIs,
     populateCity2TourFlat,
     refreshSearchSuggestions,
+    syncGPX,
 } from "../src/jobs/sync.js";
 import { checkImportDataAllowed } from "../src/utils/environmentGuard";
 import logger from "../src/utils/logger";
@@ -110,6 +111,12 @@ async function main() {
     await populateCity2TourFlat();
     logger.info("Refresh search suggestions");
     await refreshSearchSuggestions();
+    // GET /api/tours/:id/gpx serves files from public/gpx, which `import-files`
+    // normally writes; existing files are kept. The nightly 23:00–02:00 cutoff
+    // would otherwise skip them for PRs pushed at night.
+    logger.info("Write GPX files");
+    process.env.IGNORE_TIME_CUTOFF = "true";
+    await syncGPX();
 
     logger.info("Test database ready");
     await knex.destroy();
