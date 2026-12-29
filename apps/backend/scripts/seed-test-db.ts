@@ -59,7 +59,8 @@ const DATE_COLUMNS: Record<string, string[]> = {
 };
 
 function loadFixture() {
-    const conn = knexConfig[process.env.NODE_ENV || "development"].connection;
+    const env = (process.env.NODE_ENV || "development") as keyof typeof knexConfig;
+    const conn = knexConfig[env].connection;
     const proc = spawn("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
         stdio: ["pipe", "inherit", "inherit"],
         env: {
