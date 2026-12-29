@@ -25,6 +25,18 @@ import logger from "../src/utils/logger";
 
 const FIXTURE_DIR = path.resolve(__dirname, "../test/fixtures/db");
 
+// GET /api/searchPhrases suggests from logged user searches, which the fixture
+// doesn't export. These made-up searches stand in for them. search_time defaults
+// to now, inside the endpoint's 12-month window.
+const SEARCH_PHRASES = [
+    { phrase: "Wienerwald", city_slug: "wien", country_code: "AT", menu_lang: "de" },
+    { phrase: "Wienerwald", city_slug: "wien", country_code: "AT", menu_lang: "de" },
+    { phrase: "wiener hausberge", city_slug: "wien", country_code: "AT", menu_lang: "de" },
+    { phrase: "Schneeberg", city_slug: "wien", country_code: "AT", menu_lang: "de" },
+    { phrase: "Nordkette", city_slug: "innsbruck", country_code: "AT", menu_lang: "de" },
+    { phrase: "Wendelstein", city_slug: "muenchen", country_code: "DE", menu_lang: "de" },
+];
+
 // Date/timestamp columns the API compares against today. The fixture is shifted by
 // (today - referenceDate) days so connections, the weather strip and availability
 // history keep matching. (sync_state.weather_synced_at is left alone: only the
@@ -102,6 +114,8 @@ async function main() {
     logger.info(`Loading fixture (${meta.tours} tours)`);
     await loadFixture();
     await shiftDates(meta.referenceDate);
+    logger.info("Insert search phrases");
+    await knex("logsearchphrase").insert(SEARCH_PHRASES);
 
     logger.info("Fix tour coordinates and stop selector");
     await fixTourCoordinates();
