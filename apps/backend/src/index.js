@@ -4,7 +4,6 @@ import { API_PORT, PUBLIC_DIRS } from "./utils/assetPaths";
 import tours from "./routes/tours";
 import cities from "./routes/cities";
 import { cityRouter, cities2tourRouter } from "./routes/cities";
-import authenticate from "./middlewares/authenticate";
 import { getZuugleCors, hostMiddleware } from "./utils/zuugleCors";
 import searchPhrases from "./routes/searchPhrases";
 import searchAutocomplete from "./routes/searchAutocomplete";
@@ -57,14 +56,14 @@ for (const dir of PUBLIC_DIRS) {
     app.use("/public", cors(corsOptions), express.static(dir));
 }
 
-app.use("/api/tours", cors(corsOptions), hostMiddleware, authenticate, tours);
-app.use("/api/cities", cors(corsOptions), hostMiddleware, authenticate, cities);
-app.use("/api/city", cors(corsOptions), hostMiddleware, authenticate, cityRouter);
-app.use("/api/cities2tour", cors(corsOptions), hostMiddleware, authenticate, cities2tourRouter);
+app.use("/api/tours", cors(corsOptions), hostMiddleware, tours);
+app.use("/api/cities", cors(corsOptions), hostMiddleware, cities);
+app.use("/api/city", cors(corsOptions), hostMiddleware, cityRouter);
+app.use("/api/cities2tour", cors(corsOptions), hostMiddleware, cities2tourRouter);
 // TODO: searchPhrases is the old endpoint for autocompletion. Can be removed once new POI system is functional.
-app.use("/api/searchPhrases", cors(corsOptions), hostMiddleware, authenticate, searchPhrases);
-app.use("/api/searchphrase", cors(corsOptions), hostMiddleware, authenticate, searchAutocomplete);
-app.use("/api/diana", cors(corsOptions), hostMiddleware, authenticate, diana);
+app.use("/api/searchPhrases", cors(corsOptions), hostMiddleware, searchPhrases);
+app.use("/api/searchphrase", cors(corsOptions), hostMiddleware, searchAutocomplete);
+app.use("/api/diana", cors(corsOptions), hostMiddleware, diana);
 app.use("/api/licenses", cors(corsOptions), licenses);
 // Rate limiting for these routes is applied inside routes/lists.js itself,
 // next to the route definitions it governs.
