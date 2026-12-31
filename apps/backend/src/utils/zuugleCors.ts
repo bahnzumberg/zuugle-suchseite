@@ -1,4 +1,8 @@
 import express from "express";
+
+// Rejections become a 403 via the central error handler (middlewares/errorHandler.ts).
+const forbidden = (): Error => Object.assign(new Error("Forbidden"), { status: 403, expose: true });
+
 //configuration allows a server to accept requests from specific domains ("whitelist")
 // and reject requests from all other domains.
 export const getZuugleCors = () => {
@@ -44,7 +48,7 @@ export const getZuugleCors = () => {
             if (origin === undefined || whitelist.indexOf(origin) !== -1) {
                 callback(null, true);
             } else {
-                callback(new Error("Not allowed by CORS"));
+                callback(forbidden());
             }
         },
     };
@@ -85,15 +89,9 @@ export const hostMiddleware = (
         "www.bahn-zum-berg.ch",
         "www.bahn-zum-berg.it",
     ];
-    try {
-        const host = req.headers["host"];
-        if (hostWhitelist.indexOf(host ?? "") === -1 || isPostman) {
-            res.status(500).json({});
-            return;
-        } else {
-            next();
-        }
-    } catch (e) {
-        console.error(e);
+    const host = req.headers["host"];
+    if (hostWhitelist.indexOf(host ?? "") === -1 || isPostman) {
+        return next(forbidden());
     }
+    next();
 };

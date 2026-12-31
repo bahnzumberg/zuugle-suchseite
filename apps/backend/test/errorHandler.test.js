@@ -14,7 +14,10 @@ jest.mock("../src/utils/logger", () => ({
     default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
+import http from "node:http";
 import express from "express";
+import cors from "cors";
+import { getZuugleCors, hostMiddleware } from "../src/utils/zuugleCors";
 import errorHandler from "../src/middlewares/errorHandler";
 import logger from "../src/utils/logger";
 import cities, { cityRouter, cities2tourRouter } from "../src/routes/cities";
@@ -44,6 +47,9 @@ const buildApp = () => {
     app.use("/api/searchPhrases", searchPhrases);
     app.use("/api/tours", tours);
     app.use("/api/lists", lists);
+    app.get("/guarded", cors(getZuugleCors()), hostMiddleware, (req, res) =>
+        res.json({ ok: true }),
+    );
     app.use(errorHandler);
     return app;
 };
@@ -144,5 +150,38 @@ describe("routes relying on the shared handler instead of a local catch", () => 
         { method: "DELETE", path: "/api/lists/somekey/tours/1" },
     ])("$method $path returns a generic JSON 500 on DB failure", async ({ method, path, body }) => {
         expectGeneric500(await get(path, json(method, body)));
+    });
+});
+
+describe("host and CORS rejections", () => {
+    // fetch() can't set Host, so use http.request.
+    const request = (headers) =>
+        new Promise((resolve, reject) => {
+            const req = http.request(`${base}/guarded`, { headers }, (res) => {
+                let text = "";
+                res.on("data", (chunk) => (text += chunk));
+                res.on("end", () => resolve({ status: res.statusCode, text }));
+            });
+            req.on("error", reject);
+            req.end();
+        });
+
+    test("allowed host and origin pass", async () => {
+        const res = await request({ Host: "www.zuugle.at", Origin: "https://www.zuugle.at" });
+        expect(res.status).toBe(200);
+    });
+
+    test.each([
+        { name: "unknown host", headers: { Host: "evil.example" } },
+        { name: "Postman", headers: { Host: "www.zuugle.at", "User-Agent": "PostmanRuntime/7" } },
+        {
+            name: "unknown origin",
+            headers: { Host: "www.zuugle.at", Origin: "https://evil.example" },
+        },
+    ])("$name gets a JSON 403 without an error log", async ({ headers }) => {
+        const res = await request(headers);
+        expect(res.status).toBe(403);
+        expect(JSON.parse(res.text)).toEqual({ success: false, message: "Forbidden" });
+        expect(logger.error).not.toHaveBeenCalled();
     });
 });
