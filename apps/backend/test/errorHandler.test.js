@@ -1,11 +1,12 @@
 // Every DB call fails, so routes without their own try/catch exercise the
-// shared error handler.
+// shared error handler. Error text must never reach the client.
 jest.mock("../src/knex", () => {
     const fail = () => {
         throw new Error("simulated DB failure: password=hunter2");
     };
     const knex = jest.fn(fail);
     knex.raw = jest.fn(fail);
+    knex.transaction = jest.fn(fail);
     return { __esModule: true, default: knex };
 });
 jest.mock("../src/utils/logger", () => ({
@@ -18,6 +19,8 @@ import errorHandler from "../src/middlewares/errorHandler";
 import logger from "../src/utils/logger";
 import cities, { cityRouter, cities2tourRouter } from "../src/routes/cities";
 import searchPhrases from "../src/routes/searchPhrases";
+import tours from "../src/routes/tours";
+import lists from "../src/routes/lists";
 
 const buildApp = () => {
     const app = express();
@@ -39,6 +42,8 @@ const buildApp = () => {
     app.use("/api/city", cityRouter);
     app.use("/api/cities2tour", cities2tourRouter);
     app.use("/api/searchPhrases", searchPhrases);
+    app.use("/api/tours", tours);
+    app.use("/api/lists", lists);
     app.use(errorHandler);
     return app;
 };
@@ -116,5 +121,28 @@ describe("routes without their own try/catch", () => {
         "/api/searchPhrases?search=wien",
     ])("GET %s returns a generic JSON 500 on DB failure", async (path) => {
         expectGeneric500(await get(path));
+    });
+});
+
+describe("routes relying on the shared handler instead of a local catch", () => {
+    const json = (method, body) => ({
+        method,
+        headers: { "Content-Type": "application/json", Host: "www.zuugle.at" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+    // Rows as objects: with positional args, rows without a body would make
+    // Jest treat the callback's third parameter as a `done` callback.
+    test.each([
+        { method: "GET", path: "/api/tours/1/wien?domain=www.zuugle.at" },
+        { method: "GET", path: "/api/tours/1/weather" },
+        { method: "POST", path: "/api/lists/pair", body: { code: "ABCD2345", key: "somekey" } },
+        { method: "POST", path: "/api/lists", body: { language: "de" } },
+        { method: "POST", path: "/api/lists/somekey/pairing-code" },
+        { method: "GET", path: "/api/lists/somekey" },
+        { method: "POST", path: "/api/lists/somekey/tours", body: { tour_id: 1 } },
+        { method: "DELETE", path: "/api/lists/somekey/tours/1" },
+    ])("$method $path returns a generic JSON 500 on DB failure", async ({ method, path, body }) => {
+        expectGeneric500(await get(path, json(method, body)));
     });
 });

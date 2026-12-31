@@ -649,88 +649,83 @@ const tourWeatherWrapper = async (req, res) => {
         return res.status(200).json(cached);
     }
 
-    try {
-        const tour = await knex("tour").select("provider", "hashed_url").where({ id }).first();
-        if (!tour) {
-            return res.status(404).json({ success: false, message: "Tour not found" });
-        }
-        const bindings = [tour.provider, tour.hashed_url];
-
-        const [dayResult, hourResult] = await Promise.all([
-            knex.raw(
-                `SELECT d.day::date::text                  AS date,
-                        w.tour_weather_icon                AS icon,
-                        w.tour_weather_score::float        AS score,
-                        to_char(w.tour_sunrise, 'HH24:MI') AS sunrise,
-                        to_char(w.tour_sunset, 'HH24:MI')  AS sunset
-                 FROM ${FORECAST_DAYS_SQL}
-                 LEFT JOIN tour_weather_daily AS w
-                        ON w.provider     = ?
-                       AND w.hashed_url   = ?
-                       AND w.weather_date = d.day::date
-                 ORDER BY d.day`,
-                bindings,
-            ),
-            knex.raw(
-                `SELECT DISTINCT ON (h.local_ts)
-                        h.local_ts::date::text                     AS date,
-                        EXTRACT(HOUR FROM h.local_ts)::int         AS hour,
-                        CASE WHEN h.has_next THEN h.next_icon END  AS icon,
-                        h.tour_temperature_2m_high::float          AS temp_high_c,
-                        h.tour_temperature_2m_low::float           AS temp_low_c,
-                        CASE WHEN h.has_next THEN h.next_sunshine::float END
-                                                                   AS sunshine_h,
-                        CASE WHEN h.has_next THEN h.next_precipitation::float END
-                                                                   AS precipitation_mm,
-                        h.tour_wind_speed_10m::float               AS wind_speed_kmh,
-                        h.tour_wind_direction_10m::float           AS wind_direction_deg,
-                        CASE WHEN h.has_next THEN h.next_thunderstorm::float END
-                                                                   AS thunderstorm_pct,
-                        h.tour_freezing_level::float               AS freezing_level_m
-                 FROM (
-                     SELECT u.*,
-                            u.utc_ts AT TIME ZONE 'Europe/Vienna' AS local_ts,
-                            LEAD(u.utc_ts) OVER w = u.utc_ts + INTERVAL '1 hour' AS has_next,
-                            LEAD(u.tour_weather_icon) OVER w AS next_icon,
-                            LEAD(u.tour_sunshine_duration) OVER w AS next_sunshine,
-                            LEAD(u.tour_precipitation) OVER w AS next_precipitation,
-                            LEAD(u.tour_thunderstorm_probability) OVER w AS next_thunderstorm
-                     FROM (
-                         SELECT *,
-                                (weather_date + make_interval(hours => weather_timeslot))
-                                    AT TIME ZONE 'UTC' AS utc_ts
-                         FROM tour_weather_1h
-                         WHERE provider = ? AND hashed_url = ?
-                     ) AS u
-                     WINDOW w AS (ORDER BY u.utc_ts)
-                 ) AS h
-                 WHERE h.local_ts::date BETWEEN ${VIENNA_TODAY_SQL}
-                                            AND ${VIENNA_TODAY_SQL} + ${WEATHER_FORECAST_DAYS - 1}
-                 ORDER BY h.local_ts, h.utc_ts`,
-                bindings,
-            ),
-        ]);
-        const dayRows = dayResult.rows;
-        const hourRows = hourResult.rows;
-
-        const hoursByDate = new Map();
-        for (const { date, ...hour } of hourRows) {
-            if (!hoursByDate.has(date)) hoursByDate.set(date, []);
-            hoursByDate.get(date).push(hour);
-        }
-
-        const hasForecast = dayRows.some((day) => day.icon !== null) || hourRows.length > 0;
-        const days = hasForecast
-            ? dayRows.map((day) => ({ ...day, hours: hoursByDate.get(day.date) ?? [] }))
-            : [];
-
-        const responseData = { success: true, days };
-        cacheService.set(cacheKey, responseData, TOUR_WEATHER_CACHE_TTL);
-        return res.status(200).json(responseData);
-    } catch (error) {
-        logger.error("Error fetching tour weather:", error);
-        return res.status(500).json({ success: false, message: "Internal server error" });
+    const tour = await knex("tour").select("provider", "hashed_url").where({ id }).first();
+    if (!tour) {
+        return res.status(404).json({ success: false, message: "Tour not found" });
     }
+    const bindings = [tour.provider, tour.hashed_url];
+
+    const [dayResult, hourResult] = await Promise.all([
+        knex.raw(
+            `SELECT d.day::date::text                  AS date,
+                    w.tour_weather_icon                AS icon,
+                    w.tour_weather_score::float        AS score,
+                    to_char(w.tour_sunrise, 'HH24:MI') AS sunrise,
+                    to_char(w.tour_sunset, 'HH24:MI')  AS sunset
+             FROM ${FORECAST_DAYS_SQL}
+             LEFT JOIN tour_weather_daily AS w
+                    ON w.provider     = ?
+                   AND w.hashed_url   = ?
+                   AND w.weather_date = d.day::date
+             ORDER BY d.day`,
+            bindings,
+        ),
+        knex.raw(
+            `SELECT DISTINCT ON (h.local_ts)
+                    h.local_ts::date::text                     AS date,
+                    EXTRACT(HOUR FROM h.local_ts)::int         AS hour,
+                    CASE WHEN h.has_next THEN h.next_icon END  AS icon,
+                    h.tour_temperature_2m_high::float          AS temp_high_c,
+                    h.tour_temperature_2m_low::float           AS temp_low_c,
+                    CASE WHEN h.has_next THEN h.next_sunshine::float END
+                                                               AS sunshine_h,
+                    CASE WHEN h.has_next THEN h.next_precipitation::float END
+                                                               AS precipitation_mm,
+                    h.tour_wind_speed_10m::float               AS wind_speed_kmh,
+                    h.tour_wind_direction_10m::float           AS wind_direction_deg,
+                    CASE WHEN h.has_next THEN h.next_thunderstorm::float END
+                                                               AS thunderstorm_pct,
+                    h.tour_freezing_level::float               AS freezing_level_m
+             FROM (
+                 SELECT u.*,
+                        u.utc_ts AT TIME ZONE 'Europe/Vienna' AS local_ts,
+                        LEAD(u.utc_ts) OVER w = u.utc_ts + INTERVAL '1 hour' AS has_next,
+                        LEAD(u.tour_weather_icon) OVER w AS next_icon,
+                        LEAD(u.tour_sunshine_duration) OVER w AS next_sunshine,
+                        LEAD(u.tour_precipitation) OVER w AS next_precipitation,
+                        LEAD(u.tour_thunderstorm_probability) OVER w AS next_thunderstorm
+                 FROM (
+                     SELECT *,
+                            (weather_date + make_interval(hours => weather_timeslot))
+                                AT TIME ZONE 'UTC' AS utc_ts
+                     FROM tour_weather_1h
+                     WHERE provider = ? AND hashed_url = ?
+                 ) AS u
+                 WINDOW w AS (ORDER BY u.utc_ts)
+             ) AS h
+             WHERE h.local_ts::date BETWEEN ${VIENNA_TODAY_SQL}
+                                        AND ${VIENNA_TODAY_SQL} + ${WEATHER_FORECAST_DAYS - 1}
+             ORDER BY h.local_ts, h.utc_ts`,
+            bindings,
+        ),
+    ]);
+    const dayRows = dayResult.rows;
+    const hourRows = hourResult.rows;
+
+    const hoursByDate = new Map();
+    for (const { date, ...hour } of hourRows) {
+        if (!hoursByDate.has(date)) hoursByDate.set(date, []);
+        hoursByDate.get(date).push(hour);
+    }
+
+    const hasForecast = dayRows.some((day) => day.icon !== null) || hourRows.length > 0;
+    const days = hasForecast
+        ? dayRows.map((day) => ({ ...day, hours: hoursByDate.get(day.date) ?? [] }))
+        : [];
+
+    const responseData = { success: true, days };
+    cacheService.set(cacheKey, responseData, TOUR_WEATHER_CACHE_TTL);
+    return res.status(200).json(responseData);
 };
 
 /**
@@ -873,37 +868,29 @@ const getWrapper = async (req, res) => {
                 AND t.id=?
                 ORDER BY valid_tour DESC LIMIT 1) as a`;
 
-    try {
-        let entry2 = await knex.raw(sql, bindings);
-        let entry = entry2.rows[0];
+    let entry2 = await knex.raw(sql, bindings);
+    let entry = entry2.rows[0];
+
+    if (!entry) {
+        // If above sql is empty, it might be, that the selected city has no working connection to the tour
+        // So the query checks the active tours without city and returns 2 as valid_tour
+        entry2 = await knex.raw(sql3, sql3_bindings);
+        entry = entry2.rows[0];
 
         if (!entry) {
-            // If above sql is empty, it might be, that the selected city has no working connection to the tour
-            // So the query checks the active tours without city and returns 2 as valid_tour
-            entry2 = await knex.raw(sql3, sql3_bindings);
-            entry = entry2.rows[0];
-
-            if (!entry) {
-                res.status(404).json({
-                    success: false,
-                    message: "Tour not found",
-                });
-                return;
-            }
+            res.status(404).json({
+                success: false,
+                message: "Tour not found",
+            });
+            return;
         }
-
-        // The function prepareTourEntry will remove the column hashed_url, so it is not send to frontend
-        entry = await prepareTourEntry(entry, city, true);
-        const responseData = { success: true, tour: entry };
-        cacheService.set(cacheKey, responseData);
-        res.status(200).json(responseData);
-    } catch (error) {
-        logger.error("Error in getWrapper for tour", id, ":", error);
-        res.status(500).json({
-            success: false,
-            message: "Internal server error: " + error,
-        });
     }
+
+    // The function prepareTourEntry will remove the column hashed_url, so it is not send to frontend
+    entry = await prepareTourEntry(entry, city, true);
+    const responseData = { success: true, tour: entry };
+    cacheService.set(cacheKey, responseData);
+    res.status(200).json(responseData);
 };
 
 /**
@@ -2007,18 +1994,14 @@ const tourGpxWrapper = async (req, res) => {
     res.setHeader("content-type", "application/gpx+xml");
     res.setHeader("Cache-Control", "public, max-age=31557600");
 
-    try {
-        let filePath = replaceFilePath(path.join(PUBLIC_DIR, tourGpxPath(id)));
+    let filePath = replaceFilePath(path.join(PUBLIC_DIR, tourGpxPath(id)));
 
-        let stream = fs.createReadStream(filePath);
-        stream.on("error", (error) => {
-            logger.info("error: ", error);
-            res.status(500).json({ success: false });
-        });
-        stream.on("open", () => stream.pipe(res));
-    } catch (e) {
-        logger.error(e);
-    }
+    let stream = fs.createReadStream(filePath);
+    stream.on("error", (error) => {
+        logger.info("error: ", error);
+        res.status(500).json({ success: false });
+    });
+    stream.on("open", () => stream.pipe(res));
 };
 
 /**

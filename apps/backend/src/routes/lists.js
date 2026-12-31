@@ -212,151 +212,142 @@ const touchLastSeen = (list) => {
  *         description: The two lists belong to different Zuugle domains.
  */
 router.post("/pair", pairingLimiter, async (req, res) => {
-    try {
-        const code = normalizePairingCode(req.body.code);
-        const ownKey = typeof req.body.key === "string" && req.body.key ? req.body.key : null;
-        const tld = requestTld(req);
+    const code = normalizePairingCode(req.body.code);
+    const ownKey = typeof req.body.key === "string" && req.body.key ? req.body.key : null;
+    const tld = requestTld(req);
 
-        // Unknown, malformed, expired and already-used codes are answered
-        // identically so the endpoint can't be used to probe which codes exist.
-        const notFound = { success: false, message: "Invalid or expired code" };
-        const domainMismatch = { success: false, message: "Lists belong to different domains" };
-        if (!code) {
-            return res.status(404).json(notFound);
+    // Unknown, malformed, expired and already-used codes are answered
+    // identically so the endpoint can't be used to probe which codes exist.
+    const notFound = { success: false, message: "Invalid or expired code" };
+    const domainMismatch = { success: false, message: "Lists belong to different domains" };
+    if (!code) {
+        return res.status(404).json(notFound);
+    }
+
+    const outcome = await knex.transaction(async (trx) => {
+        const codeRow = await trx("user_list_pairing_code")
+            .where({ code })
+            .whereNull("consumed_at")
+            .where("expires_at", ">", trx.fn.now())
+            .forUpdate()
+            .first();
+        if (!codeRow) return { status: 404, body: notFound };
+
+        // Target (from the code) and source (the caller's own key, if any)
+        // are unrelated lookups — resolve them concurrently.
+        const [target, source] = await Promise.all([
+            resolveList(trx, { id: codeRow.user_list_id }).then((r) => r.list),
+            ownKey ? resolveList(trx, { key: ownKey }).then((r) => r.list) : null,
+        ]);
+        if (!target) return { status: 404, body: notFound };
+
+        // Lists only ever pair within one Zuugle domain: a list carries the
+        // TLD its tours are resolved against, so mixing them would silently
+        // hide tours that aren't reachable from the other country.
+        if (target.tld !== tld || (source && source.tld !== tld)) {
+            return { status: 409, body: domainMismatch };
         }
 
-        const outcome = await knex.transaction(async (trx) => {
-            const codeRow = await trx("user_list_pairing_code")
-                .where({ code })
-                .whereNull("consumed_at")
-                .where("expires_at", ">", trx.fn.now())
-                .forUpdate()
-                .first();
-            if (!codeRow) return { status: 404, body: notFound };
+        // Past this point the pairing attempt is valid, so spend the code
+        // even if there turns out to be nothing to merge.
+        await trx("user_list_pairing_code").where({ code }).update({ consumed_at: trx.fn.now() });
 
-            // Target (from the code) and source (the caller's own key, if any)
-            // are unrelated lookups — resolve them concurrently.
-            const [target, source] = await Promise.all([
-                resolveList(trx, { id: codeRow.user_list_id }).then((r) => r.list),
-                ownKey ? resolveList(trx, { key: ownKey }).then((r) => r.list) : null,
-            ]);
-            if (!target) return { status: 404, body: notFound };
-
-            // Lists only ever pair within one Zuugle domain: a list carries the
-            // TLD its tours are resolved against, so mixing them would silently
-            // hide tours that aren't reachable from the other country.
-            if (target.tld !== tld || (source && source.tld !== tld)) {
-                return { status: 409, body: domainMismatch };
-            }
-
-            // Past this point the pairing attempt is valid, so spend the code
-            // even if there turns out to be nothing to merge.
-            await trx("user_list_pairing_code")
-                .where({ code })
-                .update({ consumed_at: trx.fn.now() });
-
-            const totalOf = async (listId) => {
-                const [{ count }] = await trx("user_list_tour")
-                    .where({ user_list_id: listId })
-                    .count();
-                return Number(count);
-            };
-            // The device that submits a code is the one that reports the
-            // outcome to its user, so both counts are stated from its side:
-            // what this device gains, and what it hands the other one. They
-            // differ whenever the two lists were not subsets of each other.
-            // `total` is only re-counted when the caller doesn't already know it.
-            const settled = async (survivor, received, sent, total) => ({
-                status: 200,
-                body: {
-                    success: true,
-                    key: survivor.key,
-                    received,
-                    sent,
-                    total: total ?? (await totalOf(survivor.id)),
-                },
-            });
-
-            // This device has no list yet, so the target's tours are all new to
-            // it and it has nothing of its own to contribute — received and
-            // total are the same number.
-            if (!source) {
-                const total = await totalOf(target.id);
-                return settled(target, total, 0, total);
-            }
-            // Already the code's target — it joined this list some other way.
-            if (source.id === target.id) {
-                return settled(target, 0, 0);
-            }
-
-            // Lock both rows lowest id first so two devices pairing into each
-            // other at the same moment can't deadlock. The locked rows are also
-            // the freshest read of both lists, so resolve straight from them —
-            // and since source and target don't depend on each other, resolve
-            // both concurrently instead of one after the other.
-            const ids = [source.id, target.id].sort((a, b) => a - b);
-            const lockedRows = await trx("user_list").whereIn("id", ids).orderBy("id").forUpdate();
-            const rowById = new Map(lockedRows.map((row) => [row.id, row]));
-
-            const [sourceNow, targetNow] = await Promise.all([
-                followMerges(rowById.get(source.id), trx),
-                followMerges(rowById.get(target.id), trx),
-            ]);
-            if (!sourceNow.list || !targetNow.list) return { status: 404, body: notFound };
-            // A concurrent pairing in the opposite direction may have already
-            // merged these two lists while we were waiting for the lock. The
-            // request that did the merging reports the real counts; this one
-            // has nothing left to compare against and reports none.
-            if (sourceNow.list.id === targetNow.list.id) {
-                return settled(targetNow.list, 0, 0);
-            }
-
-            const from = sourceNow.list;
-            const into = targetNow.list;
-            const [sourceBefore, targetBefore] = await Promise.all([
-                totalOf(from.id),
-                totalOf(into.id),
-            ]);
-
-            // Union the tours. A tour in both lists keeps the earlier added_at,
-            // because the list is presented sorted by it.
-            await trx.raw(
-                `INSERT INTO user_list_tour (user_list_id, tour_id, added_at)
-                 SELECT ?, tour_id, added_at FROM user_list_tour WHERE user_list_id = ?
-                 ON CONFLICT (user_list_id, tour_id)
-                 DO UPDATE SET added_at = LEAST(user_list_tour.added_at, EXCLUDED.added_at)`,
-                [into.id, from.id],
-            );
-
-            const after = await totalOf(into.id);
-
-            // Tombstone the absorbed list: drop its tours and point it at the
-            // survivor. Any list that had already merged into `from` is
-            // repointed straight at `into` too, so every chain stays at most
-            // one hop deep — by induction, since this same flattening ran on
-            // every prior merge, nothing could already point at `from` through
-            // more than one hop. A code already outstanding for `from` is
-            // deliberately left alive: followMerges sends whoever scans it to
-            // the survivor, which is where they wanted to go anyway. (Retiring
-            // it here would also deadlock against another device pairing in
-            // the opposite direction, which holds a lock on exactly that row.)
-            await trx("user_list_tour").where({ user_list_id: from.id }).del();
-            await trx("user_list")
-                .where({ merged_into_id: from.id })
-                .update({ merged_into_id: into.id, updated_at: trx.fn.now() });
-            await trx("user_list")
-                .where({ id: from.id })
-                .update({ merged_into_id: into.id, updated_at: trx.fn.now() });
-            await trx("user_list").where({ id: into.id }).update({ updated_at: trx.fn.now() });
-
-            return settled(into, after - sourceBefore, after - targetBefore, after);
+        const totalOf = async (listId) => {
+            const [{ count }] = await trx("user_list_tour").where({ user_list_id: listId }).count();
+            return Number(count);
+        };
+        // The device that submits a code is the one that reports the
+        // outcome to its user, so both counts are stated from its side:
+        // what this device gains, and what it hands the other one. They
+        // differ whenever the two lists were not subsets of each other.
+        // `total` is only re-counted when the caller doesn't already know it.
+        const settled = async (survivor, received, sent, total) => ({
+            status: 200,
+            body: {
+                success: true,
+                key: survivor.key,
+                received,
+                sent,
+                total: total ?? (await totalOf(survivor.id)),
+            },
         });
 
-        res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-        logger.error("Error pairing lists:", error);
-        res.status(500).json({ success: false, message: "Failed to pair lists" });
-    }
+        // This device has no list yet, so the target's tours are all new to
+        // it and it has nothing of its own to contribute — received and
+        // total are the same number.
+        if (!source) {
+            const total = await totalOf(target.id);
+            return settled(target, total, 0, total);
+        }
+        // Already the code's target — it joined this list some other way.
+        if (source.id === target.id) {
+            return settled(target, 0, 0);
+        }
+
+        // Lock both rows lowest id first so two devices pairing into each
+        // other at the same moment can't deadlock. The locked rows are also
+        // the freshest read of both lists, so resolve straight from them —
+        // and since source and target don't depend on each other, resolve
+        // both concurrently instead of one after the other.
+        const ids = [source.id, target.id].sort((a, b) => a - b);
+        const lockedRows = await trx("user_list").whereIn("id", ids).orderBy("id").forUpdate();
+        const rowById = new Map(lockedRows.map((row) => [row.id, row]));
+
+        const [sourceNow, targetNow] = await Promise.all([
+            followMerges(rowById.get(source.id), trx),
+            followMerges(rowById.get(target.id), trx),
+        ]);
+        if (!sourceNow.list || !targetNow.list) return { status: 404, body: notFound };
+        // A concurrent pairing in the opposite direction may have already
+        // merged these two lists while we were waiting for the lock. The
+        // request that did the merging reports the real counts; this one
+        // has nothing left to compare against and reports none.
+        if (sourceNow.list.id === targetNow.list.id) {
+            return settled(targetNow.list, 0, 0);
+        }
+
+        const from = sourceNow.list;
+        const into = targetNow.list;
+        const [sourceBefore, targetBefore] = await Promise.all([
+            totalOf(from.id),
+            totalOf(into.id),
+        ]);
+
+        // Union the tours. A tour in both lists keeps the earlier added_at,
+        // because the list is presented sorted by it.
+        await trx.raw(
+            `INSERT INTO user_list_tour (user_list_id, tour_id, added_at)
+             SELECT ?, tour_id, added_at FROM user_list_tour WHERE user_list_id = ?
+             ON CONFLICT (user_list_id, tour_id)
+             DO UPDATE SET added_at = LEAST(user_list_tour.added_at, EXCLUDED.added_at)`,
+            [into.id, from.id],
+        );
+
+        const after = await totalOf(into.id);
+
+        // Tombstone the absorbed list: drop its tours and point it at the
+        // survivor. Any list that had already merged into `from` is
+        // repointed straight at `into` too, so every chain stays at most
+        // one hop deep — by induction, since this same flattening ran on
+        // every prior merge, nothing could already point at `from` through
+        // more than one hop. A code already outstanding for `from` is
+        // deliberately left alive: followMerges sends whoever scans it to
+        // the survivor, which is where they wanted to go anyway. (Retiring
+        // it here would also deadlock against another device pairing in
+        // the opposite direction, which holds a lock on exactly that row.)
+        await trx("user_list_tour").where({ user_list_id: from.id }).del();
+        await trx("user_list")
+            .where({ merged_into_id: from.id })
+            .update({ merged_into_id: into.id, updated_at: trx.fn.now() });
+        await trx("user_list")
+            .where({ id: from.id })
+            .update({ merged_into_id: into.id, updated_at: trx.fn.now() });
+        await trx("user_list").where({ id: into.id }).update({ updated_at: trx.fn.now() });
+
+        return settled(into, after - sourceBefore, after - targetBefore, after);
+    });
+
+    res.status(outcome.status).json(outcome.body);
 });
 
 // Every route below shares this background limit. /pair has its own, tighter
@@ -412,26 +403,21 @@ router.use(listsLimiter);
  *         description: Server error.
  */
 router.post("/", async (req, res) => {
-    try {
-        const language = req.body.language || "de";
-        const name = req.body.name || DEFAULT_LIST_NAMES[language] || DEFAULT_LIST_NAMES.de;
-        // From the Host header, never the request body: the TLD decides which
-        // lists may be paired with each other, so it must not be client-settable.
-        const tld = requestTld(req);
-        const key = generateListKey();
+    const language = req.body.language || "de";
+    const name = req.body.name || DEFAULT_LIST_NAMES[language] || DEFAULT_LIST_NAMES.de;
+    // From the Host header, never the request body: the TLD decides which
+    // lists may be paired with each other, so it must not be client-settable.
+    const tld = requestTld(req);
+    const key = generateListKey();
 
-        await knex("user_list").insert({
-            key,
-            name,
-            language,
-            tld,
-        });
+    await knex("user_list").insert({
+        key,
+        name,
+        language,
+        tld,
+    });
 
-        res.status(201).json({ success: true, key, name });
-    } catch (error) {
-        logger.error("Error creating user list:", error);
-        res.status(500).json({ success: false, message: "Failed to create list" });
-    }
+    res.status(201).json({ success: true, key, name });
 });
 
 // ─── POST /api/lists/:key/pairing-code ────────────────────────────────
@@ -472,65 +458,60 @@ router.post("/", async (req, res) => {
  *         description: List not found.
  */
 router.post("/:key/pairing-code", async (req, res) => {
-    try {
-        const { list, movedTo } = await resolveList(knex, { key: req.params.key });
-        if (!list) {
-            return res.status(404).json(listNotFound);
-        }
-
-        touchLastSeen(list);
-
-        const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MINUTES * 60 * 1000);
-
-        // Retry on the vanishingly unlikely collision with a code that is still
-        // on file (32^8 possibilities against a handful of live codes).
-        let code = null;
-        for (let attempt = 0; attempt < 5 && !code; attempt++) {
-            const candidate = generatePairingCode();
-            try {
-                await knex.transaction(async (trx) => {
-                    // Lock the list so two concurrent requests for it can't both
-                    // see zero codes to retire and both insert one — without
-                    // this, a double-tap on "generate code" can leave two live
-                    // codes for the same list instead of one.
-                    await trx("user_list").where({ id: list.id }).forUpdate().first();
-
-                    // Retire every code this list has had — only one should
-                    // ever be valid at a time. Deleting rather than expiring:
-                    // /pair answers "gone" and "expired" identically, nothing
-                    // else reads these rows, and the table would otherwise grow
-                    // by one row per dialog open forever.
-                    await trx("user_list_pairing_code").where({ user_list_id: list.id }).del();
-
-                    await trx("user_list_pairing_code").insert({
-                        code: candidate,
-                        user_list_id: list.id,
-                        tld: list.tld,
-                        expires_at: expiresAt,
-                    });
-                });
-                code = candidate;
-            } catch (error) {
-                // 23505 = unique_violation. Anything else is a real failure.
-                if (error.code !== "23505") throw error;
-            }
-        }
-
-        if (!code) {
-            logger.error("Could not generate a unique pairing code after 5 attempts");
-            return res.status(500).json({ success: false, message: "Failed to issue code" });
-        }
-
-        res.status(201).json({
-            success: true,
-            code,
-            expires_at: expiresAt.toISOString(),
-            moved_to: movedTo,
-        });
-    } catch (error) {
-        logger.error("Error issuing pairing code:", error);
-        res.status(500).json({ success: false, message: "Failed to issue code" });
+    const { list, movedTo } = await resolveList(knex, { key: req.params.key });
+    if (!list) {
+        return res.status(404).json(listNotFound);
     }
+
+    touchLastSeen(list);
+
+    const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MINUTES * 60 * 1000);
+
+    // Retry on the vanishingly unlikely collision with a code that is still
+    // on file (32^8 possibilities against a handful of live codes).
+    let code = null;
+    for (let attempt = 0; attempt < 5 && !code; attempt++) {
+        const candidate = generatePairingCode();
+        try {
+            await knex.transaction(async (trx) => {
+                // Lock the list so two concurrent requests for it can't both
+                // see zero codes to retire and both insert one — without
+                // this, a double-tap on "generate code" can leave two live
+                // codes for the same list instead of one.
+                await trx("user_list").where({ id: list.id }).forUpdate().first();
+
+                // Retire every code this list has had — only one should
+                // ever be valid at a time. Deleting rather than expiring:
+                // /pair answers "gone" and "expired" identically, nothing
+                // else reads these rows, and the table would otherwise grow
+                // by one row per dialog open forever.
+                await trx("user_list_pairing_code").where({ user_list_id: list.id }).del();
+
+                await trx("user_list_pairing_code").insert({
+                    code: candidate,
+                    user_list_id: list.id,
+                    tld: list.tld,
+                    expires_at: expiresAt,
+                });
+            });
+            code = candidate;
+        } catch (error) {
+            // 23505 = unique_violation. Anything else is a real failure.
+            if (error.code !== "23505") throw error;
+        }
+    }
+
+    if (!code) {
+        logger.error("Could not generate a unique pairing code after 5 attempts");
+        return res.status(500).json({ success: false, message: "Failed to issue code" });
+    }
+
+    res.status(201).json({
+        success: true,
+        code,
+        expires_at: expiresAt.toISOString(),
+        moved_to: movedTo,
+    });
 });
 
 // ─── GET /api/lists/:key ──────────────────────────────────────────
@@ -587,89 +568,19 @@ router.post("/:key/pairing-code", async (req, res) => {
  *         description: List not found.
  */
 router.get("/:key", async (req, res) => {
-    try {
-        const { list, movedTo } = await resolveList(knex, { key: req.params.key });
-        if (!list) {
-            return res.status(404).json(listNotFound);
-        }
+    const { list, movedTo } = await resolveList(knex, { key: req.params.key });
+    if (!list) {
+        return res.status(404).json(listNotFound);
+    }
 
-        touchLastSeen(list);
+    touchLastSeen(list);
 
-        const tourEntries = await knex("user_list_tour")
-            .where({ user_list_id: list.id })
-            .orderBy("added_at", "desc");
+    const tourEntries = await knex("user_list_tour")
+        .where({ user_list_id: list.id })
+        .orderBy("added_at", "desc");
 
-        if (tourEntries.length === 0) {
-            return res.status(200).json({
-                success: true,
-                moved_to: movedTo,
-                list: {
-                    key: list.key,
-                    name: list.name,
-                    language: list.language,
-                    tld: list.tld,
-                    created_at: list.created_at,
-                    updated_at: list.updated_at,
-                },
-                tours: [],
-                total: 0,
-            });
-        }
-
-        const tourIds = tourEntries.map((e) => e.tour_id);
-
-        // Query city2tour_flat using the stored TLD — same fields as search.
-        // Tours not in city2tour_flat (e.g. inactive with no connections)
-        // are silently excluded from the response but remain in user_list_tour.
-        const result = await knex.raw(
-            `SELECT
-                t.id,
-                t.provider,
-                t.provider_name,
-                t.url,
-                t.title,
-                t.image_url,
-                t.country,
-                t.range,
-                t.type,
-                -- city2tour_flat carries one row per originating city, so the
-                -- connection-dependent columns have to be aggregated: grouping
-                -- by them instead returns the same tour once per city, which
-                -- also made the total count cities rather than tours. Same idiom
-                -- as the search query in tours.js.
-                MIN(t.min_connection_duration) AS min_connection_duration,
-                MIN(t.min_connection_no_of_transfers) AS min_connection_no_of_transfers,
-                ROUND(MIN(t.avg_total_tour_duration)*100/25)*25/100 AS avg_total_tour_duration,
-                t.ascent,
-                t.number_of_days,
-                t.quality_rating,
-                t.traverse
-            FROM city2tour_flat AS t
-            WHERE t.reachable_from_country = ?
-              AND t.id IN (${tourIds.map(() => "?").join(", ")})
-            GROUP BY t.id, t.provider, t.provider_name, t.url, t.title,
-                     t.image_url, t.country, t.range, t.type,
-                     t.ascent, t.number_of_days,
-                     t.quality_rating, t.traverse`,
-            [list.tld, ...tourIds],
-        );
-
-        const tours = result.rows || [];
-
-        // Enrich each tour with list-specific fields (added_at)
-        const addedAtMap = new Map(tourEntries.map((e) => [e.tour_id, e.added_at]));
-        const enrichedTours = tours.map((tour) => ({
-            ...tour,
-            added_at: addedAtMap.get(tour.id) || null,
-        }));
-
-        // Sort by added_at descending (most recently added first)
-        enrichedTours.sort((a, b) => {
-            if (!a.added_at || !b.added_at) return 0;
-            return new Date(b.added_at).getTime() - new Date(a.added_at).getTime();
-        });
-
-        res.status(200).json({
+    if (tourEntries.length === 0) {
+        return res.status(200).json({
             success: true,
             moved_to: movedTo,
             list: {
@@ -680,13 +591,78 @@ router.get("/:key", async (req, res) => {
                 created_at: list.created_at,
                 updated_at: list.updated_at,
             },
-            tours: enrichedTours,
-            total: enrichedTours.length,
+            tours: [],
+            total: 0,
         });
-    } catch (error) {
-        logger.error("Error fetching user list:", error);
-        res.status(500).json({ success: false, message: "Failed to fetch list" });
     }
+
+    const tourIds = tourEntries.map((e) => e.tour_id);
+
+    // Query city2tour_flat using the stored TLD — same fields as search.
+    // Tours not in city2tour_flat (e.g. inactive with no connections)
+    // are silently excluded from the response but remain in user_list_tour.
+    const result = await knex.raw(
+        `SELECT
+            t.id,
+            t.provider,
+            t.provider_name,
+            t.url,
+            t.title,
+            t.image_url,
+            t.country,
+            t.range,
+            t.type,
+            -- city2tour_flat carries one row per originating city, so the
+            -- connection-dependent columns have to be aggregated: grouping
+            -- by them instead returns the same tour once per city, which
+            -- also made the total count cities rather than tours. Same idiom
+            -- as the search query in tours.js.
+            MIN(t.min_connection_duration) AS min_connection_duration,
+            MIN(t.min_connection_no_of_transfers) AS min_connection_no_of_transfers,
+            ROUND(MIN(t.avg_total_tour_duration)*100/25)*25/100 AS avg_total_tour_duration,
+            t.ascent,
+            t.number_of_days,
+            t.quality_rating,
+            t.traverse
+        FROM city2tour_flat AS t
+        WHERE t.reachable_from_country = ?
+          AND t.id IN (${tourIds.map(() => "?").join(", ")})
+        GROUP BY t.id, t.provider, t.provider_name, t.url, t.title,
+                 t.image_url, t.country, t.range, t.type,
+                 t.ascent, t.number_of_days,
+                 t.quality_rating, t.traverse`,
+        [list.tld, ...tourIds],
+    );
+
+    const tours = result.rows || [];
+
+    // Enrich each tour with list-specific fields (added_at)
+    const addedAtMap = new Map(tourEntries.map((e) => [e.tour_id, e.added_at]));
+    const enrichedTours = tours.map((tour) => ({
+        ...tour,
+        added_at: addedAtMap.get(tour.id) || null,
+    }));
+
+    // Sort by added_at descending (most recently added first)
+    enrichedTours.sort((a, b) => {
+        if (!a.added_at || !b.added_at) return 0;
+        return new Date(b.added_at).getTime() - new Date(a.added_at).getTime();
+    });
+
+    res.status(200).json({
+        success: true,
+        moved_to: movedTo,
+        list: {
+            key: list.key,
+            name: list.name,
+            language: list.language,
+            tld: list.tld,
+            created_at: list.created_at,
+            updated_at: list.updated_at,
+        },
+        tours: enrichedTours,
+        total: enrichedTours.length,
+    });
 });
 
 // ─── POST /api/lists/:key/tours ───────────────────────────────────────
@@ -727,53 +703,44 @@ router.get("/:key", async (req, res) => {
  *         description: List or tour not found.
  */
 router.post("/:key/tours", async (req, res) => {
-    try {
-        const tourId = parseInt(req.body.tour_id, 10);
+    const tourId = parseInt(req.body.tour_id, 10);
 
-        if (!tourId || isNaN(tourId)) {
-            return res.status(400).json({ success: false, message: "Invalid tour_id" });
+    if (!tourId || isNaN(tourId)) {
+        return res.status(400).json({ success: false, message: "Invalid tour_id" });
+    }
+
+    const tourExists = await knex.raw(
+        `SELECT id FROM tour WHERE id = ?
+         UNION ALL
+         SELECT id FROM tour_inactive WHERE id = ?
+         LIMIT 1`,
+        [tourId, tourId],
+    );
+
+    if (!tourExists.rows || tourExists.rows.length === 0) {
+        return res.status(404).json({ success: false, message: "Tour not found" });
+    }
+
+    // Resolve locked, right before writing — see resolveList's `lock`.
+    const outcome = await knex.transaction(async (trx) => {
+        const { list, movedTo } = await resolveList(trx, { key: req.params.key }, { lock: true });
+        if (!list) {
+            return { status: 404, body: listNotFound };
         }
 
-        const tourExists = await knex.raw(
-            `SELECT id FROM tour WHERE id = ?
-             UNION ALL
-             SELECT id FROM tour_inactive WHERE id = ?
-             LIMIT 1`,
-            [tourId, tourId],
+        await trx.raw(
+            `INSERT INTO user_list_tour (user_list_id, tour_id)
+             VALUES (?, ?)
+             ON CONFLICT (user_list_id, tour_id) DO NOTHING`,
+            [list.id, tourId],
         );
 
-        if (!tourExists.rows || tourExists.rows.length === 0) {
-            return res.status(404).json({ success: false, message: "Tour not found" });
-        }
+        await trx("user_list").where({ id: list.id }).update({ updated_at: trx.fn.now() });
 
-        // Resolve locked, right before writing — see resolveList's `lock`.
-        const outcome = await knex.transaction(async (trx) => {
-            const { list, movedTo } = await resolveList(
-                trx,
-                { key: req.params.key },
-                { lock: true },
-            );
-            if (!list) {
-                return { status: 404, body: listNotFound };
-            }
+        return { status: 200, body: { success: true, moved_to: movedTo } };
+    });
 
-            await trx.raw(
-                `INSERT INTO user_list_tour (user_list_id, tour_id)
-                 VALUES (?, ?)
-                 ON CONFLICT (user_list_id, tour_id) DO NOTHING`,
-                [list.id, tourId],
-            );
-
-            await trx("user_list").where({ id: list.id }).update({ updated_at: trx.fn.now() });
-
-            return { status: 200, body: { success: true, moved_to: movedTo } };
-        });
-
-        res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-        logger.error("Error adding tour to list:", error);
-        res.status(500).json({ success: false, message: "Failed to add tour" });
-    }
+    res.status(outcome.status).json(outcome.body);
 });
 
 // ─── DELETE /api/lists/:key/tours/:tourId ─────────────────────────────
@@ -805,46 +772,37 @@ router.post("/:key/tours", async (req, res) => {
  *         description: List not found or tour not in list.
  */
 router.delete("/:key/tours/:tourId", async (req, res) => {
-    try {
-        const tourId = parseInt(req.params.tourId, 10);
+    const tourId = parseInt(req.params.tourId, 10);
 
-        if (!tourId || isNaN(tourId)) {
-            return res.status(400).json({ success: false, message: "Invalid tour_id" });
+    if (!tourId || isNaN(tourId)) {
+        return res.status(400).json({ success: false, message: "Invalid tour_id" });
+    }
+
+    // Resolve locked, right before writing — see the matching note on the
+    // add route and resolveList's `lock`.
+    const outcome = await knex.transaction(async (trx) => {
+        const { list, movedTo } = await resolveList(trx, { key: req.params.key }, { lock: true });
+        if (!list) {
+            return { status: 404, body: listNotFound };
         }
 
-        // Resolve locked, right before writing — see the matching note on the
-        // add route and resolveList's `lock`.
-        const outcome = await knex.transaction(async (trx) => {
-            const { list, movedTo } = await resolveList(
-                trx,
-                { key: req.params.key },
-                { lock: true },
-            );
-            if (!list) {
-                return { status: 404, body: listNotFound };
-            }
+        const deleted = await trx("user_list_tour")
+            .where({ user_list_id: list.id, tour_id: tourId })
+            .del();
 
-            const deleted = await trx("user_list_tour")
-                .where({ user_list_id: list.id, tour_id: tourId })
-                .del();
+        if (deleted === 0) {
+            return {
+                status: 404,
+                body: { success: false, moved_to: movedTo, message: "Tour not in list" },
+            };
+        }
 
-            if (deleted === 0) {
-                return {
-                    status: 404,
-                    body: { success: false, moved_to: movedTo, message: "Tour not in list" },
-                };
-            }
+        await trx("user_list").where({ id: list.id }).update({ updated_at: trx.fn.now() });
 
-            await trx("user_list").where({ id: list.id }).update({ updated_at: trx.fn.now() });
+        return { status: 200, body: { success: true, moved_to: movedTo } };
+    });
 
-            return { status: 200, body: { success: true, moved_to: movedTo } };
-        });
-
-        res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-        logger.error("Error removing tour from list:", error);
-        res.status(500).json({ success: false, message: "Failed to remove tour" });
-    }
+    res.status(outcome.status).json(outcome.body);
 });
 
 export default router;
