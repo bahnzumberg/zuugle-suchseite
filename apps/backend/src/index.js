@@ -13,6 +13,7 @@ import licenses from "./routes/licenses";
 import lists from "./routes/lists";
 import seo from "./routes/seo";
 import matomoBotTracker from "./middlewares/matomoBotTracker";
+import errorHandler from "./middlewares/errorHandler";
 import { swaggerDocs } from "./utils/swagger";
 import logger from "./utils/logger";
 
@@ -70,5 +71,8 @@ app.use("/api/licenses", cors(corsOptions), licenses);
 app.use("/api/lists", cors(corsOptions), hostMiddleware, lists);
 app.use("/api/seo", cors(corsOptions), hostMiddleware, seo);
 swaggerDocs(app);
+
+// Must stay last: catches errors thrown or rejected by any route above.
+app.use(errorHandler);
 
 app.listen(API_PORT, () => logger.info("Running on localhost:" + API_PORT));
