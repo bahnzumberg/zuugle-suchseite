@@ -48,16 +48,36 @@ npm run format        # auto-format with Prettier (fix issues first)
 npm run format:check  # verify formatting (CI runs this)
 npm run lint          # ESLint (CI runs this)
 npm run tsc           # TypeScript type-check (CI runs this)
-npm test              # Jest test suite (CI runs this post-deploy)
+npm run test:unit     # Jest unit tests — no server, DB or network needed
 npm run build         # verify the build succeeds (CI builds before deploy)
 node scripts/check-cron-scripts.mjs  # guard cron-invoked npm scripts (CI runs this)
 ```
 
-### GPX image test
+### API and GPX image tests
+
+`npm test` runs **every** suite, including `test/api.test.js` and
+`test/gpx-image.test.js`. CI runs it *after* deploy, against the deployed server.
+Locally these two suites need extra setup and are not part of the pre-push
+checklist — run them when you touch routes, SQL or map rendering:
+
+```bash
+npm run test:seed-db  # DESTRUCTIVE: truncates all data tables, loads the test fixture
+CACHE_ENABLED=false npm run start  # API on localhost:8080 (or set API_BASE_URL)
+npm run test:api      # in a second shell, takes a few seconds
+```
+
+Use `CACHE_ENABLED=false` when no Valkey is running (e.g. dev container): otherwise
+every request stalls on ioredis retries and the suite appears to hang.
+
+Without a running server `api.test.js` waits ~2 minutes (`waitForServer`) and then
+fails every test. Against an unseeded DB, data-dependent assertions fail.
+
+#### GPX image test
 
 `test/gpx-image.test.js` renders `test/fixtures/tour_28308.gpx` through the
-headless-leaflet page and checks the screenshot with simple pixel heuristics, not
-against a reference image (live OpenTopo tiles drift too much between runs):
+headless-leaflet page (needs network access to the OpenTopo tile servers) and
+checks the screenshot with simple pixel heuristics, not against a reference image
+(live OpenTopo tiles drift too much between runs):
 
 - near-white pixels < 5 % — otherwise map tiles are missing
 - greenish pixels > 20 % — otherwise the GPX failed to load and the map fell back

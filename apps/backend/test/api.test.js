@@ -1085,3 +1085,253 @@ describe("User Lists sync", () => {
         expect(viaA.tours.map((t) => t.id).sort()).toEqual([tourA, tourB].sort());
     });
 });
+
+// ─── Tour detail, filter and metadata endpoints ───────────────────
+// These pick a real tour from a search instead of a fixed id, so they hold against
+// both the seeded PR database and the live environments after deploy.
+describe("Tour detail, filter and metadata endpoints", () => {
+    const json = { "Content-Type": "application/json" };
+
+    const getJson = async (path) => {
+        const response = await fetch(`${baseUrl}${path}`, { headers: getHeaders() });
+        return { status: response.status, ...(await response.json()) };
+    };
+
+    let tour; // first search result reachable from wien
+
+    beforeAll(async () => {
+        if (baseUrl.startsWith("http")) {
+            await waitForServer(`${baseUrl}/api/cities?domain=www.zuugle.at`);
+        }
+        const response = await fetch(`${baseUrl}/api/tours?domain=www.zuugle.at&city=wien`, {
+            method: "POST",
+            headers: getHeaders(),
+        });
+        tour = (await response.json()).tours?.[0];
+        if (!tour) throw new Error(`No tour found for wien (HTTP ${response.status})`);
+    }, 130000);
+
+    describe("GET /api/tours/:id/:city", () => {
+        test("returns the tour with detail fields", async () => {
+            const data = await getJson(`/api/tours/${tour.id}/wien?domain=www.zuugle.at`);
+            expect(data.status).toBe(200);
+            expect(data.success).toBe(true);
+            expect(data.tour).toEqual(
+                expect.objectContaining({
+                    id: tour.id,
+                    title: expect.any(String),
+                    provider: expect.any(String),
+                    provider_name: expect.any(String),
+                    gpx_file: expect.stringMatching(/^\/gpx\/\d+\/\d+\.gpx$/),
+                    min_connection_duration: expect.any(Number),
+                    canonical: expect.any(Array),
+                    start_stop_lat: expect.any(Number),
+                    start_stop_lon: expect.any(Number),
+                }),
+            );
+        });
+    });
+
+    describe("POST /api/tours/filter", () => {
+        // The frontend uses POST with { filter } in the body; GET is deprecated.
+        test("narrows the filter options to the filtered tours", async () => {
+            const response = await fetch(
+                `${baseUrl}/api/tours/filter?domain=www.zuugle.at&city=wien`,
+                {
+                    method: "POST",
+                    headers: { ...getHeaders(), ...json },
+                    body: JSON.stringify({ filter: { types: ["Wandern"] } }),
+                },
+            );
+            expect(response.status).toBe(200);
+            const data = await response.json();
+            expect(data.success).toBe(true);
+            expect(data.filter.types).toEqual(["Wandern"]);
+            expect(data.filter.providers.length).toBeGreaterThan(0);
+            expect(data.filter.maxAscent).toBeGreaterThanOrEqual(data.filter.minAscent);
+            expect(Array.isArray(data.providers)).toBe(true);
+        });
+
+        test("returns the empty filter shape when nothing matches", async () => {
+            const response = await fetch(
+                `${baseUrl}/api/tours/filter?domain=www.zuugle.at&city=wien`,
+                {
+                    method: "POST",
+                    headers: { ...getHeaders(), ...json },
+                    body: JSON.stringify({ filter: { types: ["NoSuchType"] } }),
+                },
+            );
+            expect(response.status).toBe(200);
+            const data = await response.json();
+            expect(data).toEqual({
+                success: true,
+                filter: expect.objectContaining({ types: [], providers: [], maxAscent: 0 }),
+                providers: [],
+            });
+        });
+    });
+
+    describe("GET /api/tours/total", () => {
+        test("returns KPI totals, with a city count when a city is given", async () => {
+            const data = await getJson("/api/tours/total?domain=www.zuugle.at&city=wien");
+            expect(data.status).toBe(200);
+            expect(data.success).toBe(true);
+            expect(data.total_tours).toBeGreaterThan(0);
+            expect(data.tours_city).toBeGreaterThan(0);
+            expect(data.tours_city).toBeLessThanOrEqual(data.total_tours);
+            expect(data.tours_country).toBeGreaterThan(0);
+            expect(data.total_cities).toBeGreaterThan(0);
+            expect(data.total_provider).toBeGreaterThan(0);
+        });
+
+        test("returns tours_city 0 without a city", async () => {
+            const data = await getJson("/api/tours/total?domain=www.zuugle.at");
+            expect(data.status).toBe(200);
+            expect(data.tours_city).toBe(0);
+            expect(data.total_tours).toBeGreaterThan(0);
+        });
+    });
+
+    describe("GET /api/tours/provider/:provider", () => {
+        test("returns the GPX download permission of a known provider", async () => {
+            const data = await getJson(`/api/tours/provider/${tour.provider}`);
+            expect(data.status).toBe(200);
+            expect(data.success).toBe(true);
+            expect(["y", "n"]).toContain(data.allow_gpx_download);
+        });
+
+        test("returns 404 for an unknown provider", async () => {
+            const data = await getJson("/api/tours/provider/no-such-provider");
+            expect(data.status).toBe(404);
+            expect(data.success).toBe(false);
+        });
+    });
+
+    describe("GET /api/tours/:id/gpx", () => {
+        test("returns the tour's GPX track", async () => {
+            const response = await fetch(`${baseUrl}/api/tours/${tour.id}/gpx`, {
+                headers: getHeaders(),
+            });
+            expect(response.status).toBe(200);
+            expect(response.headers.get("content-type")).toContain("application/gpx+xml");
+            const body = await response.text();
+            expect(body).toMatch(/^<\?xml/);
+            expect(body).toContain("<trkpt");
+        });
+
+        test("rejects a non-numeric id with 400", async () => {
+            const data = await getJson("/api/tours/abc/gpx");
+            expect(data.status).toBe(400);
+            expect(data.success).toBe(false);
+        });
+    });
+
+    describe("GET /api/cities", () => {
+        test("filters by search term", async () => {
+            const data = await getJson("/api/cities?domain=www.zuugle.at&search=Wi");
+            expect(data.status).toBe(200);
+            expect(data.cities.length).toBeGreaterThan(0);
+            for (const city of data.cities) {
+                expect(city).toEqual({ value: expect.any(String), label: expect.any(String) });
+                expect(city.label.toLowerCase()).toContain("wi");
+            }
+        });
+
+        test("returns only the domain's country", async () => {
+            const at = await getJson("/api/cities?domain=www.zuugle.at&all=true");
+            const de = await getJson("/api/cities?domain=www.zuugle.de&all=true");
+            expect(at.cities.map((c) => c.value)).toContain("wien");
+            expect(de.cities.map((c) => c.value)).not.toContain("wien");
+        });
+    });
+
+    describe("GET /api/city", () => {
+        test("returns the city with coordinates", async () => {
+            const data = await getJson("/api/city?city_slug=wien");
+            expect(data.status).toBe(200);
+            expect(data.city).toEqual({
+                city_slug: "wien",
+                city_name: "Wien",
+                lat: expect.any(Number),
+                lon: expect.any(Number),
+            });
+        });
+
+        test("returns 400 without city_slug and 404 for an unknown city", async () => {
+            expect((await getJson("/api/city")).status).toBe(400);
+            expect((await getJson("/api/city?city_slug=no-such-city")).status).toBe(404);
+        });
+    });
+
+    describe("GET /api/cities2tour", () => {
+        test("lists the country's cities with reachability for the tour", async () => {
+            const data = await getJson(`/api/cities2tour?domain=www.zuugle.at&id=${tour.id}`);
+            expect(data.status).toBe(200);
+            expect(data.success).toBe(true);
+            for (const city of data.cities) {
+                expect(city).toEqual({
+                    city_slug: expect.any(String),
+                    city_name: expect.any(String),
+                    reachable: expect.any(Number),
+                });
+                expect([0, 1]).toContain(city.reachable);
+            }
+            // The tour came from a wien search, so wien must be reachable.
+            expect(data.cities.find((c) => c.city_slug === "wien")?.reachable).toBe(1);
+        });
+
+        test("returns 400 without an id", async () => {
+            const data = await getJson("/api/cities2tour?domain=www.zuugle.at");
+            expect(data.status).toBe(400);
+            expect(data.success).toBe(false);
+        });
+    });
+
+    describe("GET /api/searchPhrases", () => {
+        // The seeded PR database has made-up searches for this (SEARCH_PHRASES in
+        // scripts/seed-test-db.ts); live environments have real ones.
+        test("returns logged searches starting with the search term", async () => {
+            const data = await getJson("/api/searchPhrases?search=wien&tld=AT");
+            expect(data.status).toBe(200);
+            expect(data.success).toBe(true);
+            expect(data.items.length).toBeGreaterThan(0);
+            for (const item of data.items) {
+                expect(item).toEqual({ suggestion: expect.any(String) });
+                expect(item.suggestion.trim().toLowerCase()).toMatch(/^wien/);
+            }
+        });
+
+        test("validates the search term", async () => {
+            expect((await getJson("/api/searchPhrases")).status).toBe(400);
+            expect((await getJson(`/api/searchPhrases?search=${"a".repeat(129)}`)).status).toBe(
+                400,
+            );
+            const empty = await getJson("/api/searchPhrases?search=");
+            expect(empty.status).toBe(200);
+            expect(empty.error).toBe("no search term");
+        });
+    });
+
+    describe("GET /api/seo/tour/:id/:city", () => {
+        test("returns an OpenGraph HTML page for the tour", async () => {
+            const response = await fetch(`${baseUrl}/api/seo/tour/${tour.id}/wien`, {
+                headers: getHeaders(),
+            });
+            expect(response.status).toBe(200);
+            expect(response.headers.get("content-type")).toContain("text/html");
+            const html = await response.text();
+            expect(html).toContain('<meta property="og:title"');
+            expect(html).toContain(`/tour/${tour.id}/wien`);
+            expect(html).toContain('"@type": "TouristTrip"');
+        });
+
+        test("returns 400 for an invalid id and 404 for an unknown tour", async () => {
+            const invalid = await fetch(`${baseUrl}/api/seo/tour/abc`, { headers: getHeaders() });
+            expect(invalid.status).toBe(400);
+            const unknown = await fetch(`${baseUrl}/api/seo/tour/2147483647`, {
+                headers: getHeaders(),
+            });
+            expect(unknown.status).toBe(404);
+        });
+    });
+});
